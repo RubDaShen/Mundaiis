@@ -1,0 +1,111 @@
+using System;
+using System.IO;
+using Microsoft.Win32;
+
+namespace Mundaiis
+{
+    internal sealed class Settings
+    {
+        public int Density = 1;              // 0 Light, 1 Moderate, 2 Heavy, 3 Blizzard
+        public int Wind = 1;                 // 0 Calm, 1 Breezy, 2 Gusty
+        public bool PileOnWindows = true;
+        public bool PileOnTaskbar = true;
+        public bool HideInFullscreen = true;
+        public bool HideFromCapture = false;
+        public bool Paused = false;
+        public bool Welcomed = false;
+
+        static string Folder
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Mundaiis"); }
+        }
+
+        static string FilePath { get { return Path.Combine(Folder, "settings.ini"); } }
+
+        public static Settings Load()
+        {
+            var s = new Settings();
+            try
+            {
+                if (!File.Exists(FilePath)) return s;
+                foreach (string line in File.ReadAllLines(FilePath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string key = line.Substring(0, eq).Trim();
+                    string val = line.Substring(eq + 1).Trim();
+                    switch (key)
+                    {
+                        case "Density": s.Density = ParseInt(val, 1, 0, 3); break;
+                        case "Wind": s.Wind = ParseInt(val, 1, 0, 2); break;
+                        case "PileOnWindows": s.PileOnWindows = val == "1"; break;
+                        case "PileOnTaskbar": s.PileOnTaskbar = val == "1"; break;
+                        case "HideInFullscreen": s.HideInFullscreen = val == "1"; break;
+                        case "HideFromCapture": s.HideFromCapture = val == "1"; break;
+                        case "Paused": s.Paused = val == "1"; break;
+                        case "Welcomed": s.Welcomed = val == "1"; break;
+                    }
+                }
+            }
+            catch (Exception) { }
+            return s;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                File.WriteAllLines(FilePath, new[]
+                {
+                    "Density=" + Density,
+                    "Wind=" + Wind,
+                    "PileOnWindows=" + Flag(PileOnWindows),
+                    "PileOnTaskbar=" + Flag(PileOnTaskbar),
+                    "HideInFullscreen=" + Flag(HideInFullscreen),
+                    "HideFromCapture=" + Flag(HideFromCapture),
+                    "Paused=" + Flag(Paused),
+                    "Welcomed=" + Flag(Welcomed),
+                });
+            }
+            catch (Exception) { }
+        }
+
+        static string Flag(bool b) { return b ? "1" : "0"; }
+
+        static int ParseInt(string s, int fallback, int min, int max)
+        {
+            int v;
+            if (!int.TryParse(s, out v)) return fallback;
+            return Math.Max(min, Math.Min(max, v));
+        }
+
+        const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string RunValueName = "Mundaiis";
+
+        public static bool StartWithWindows
+        {
+            get
+            {
+                try
+                {
+                    using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKeyPath))
+                        return k != null && k.GetValue(RunValueName) != null;
+                }
+                catch (Exception) { return false; }
+            }
+            set
+            {
+                try
+                {
+                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+                    {
+                        if (value) k.SetValue(RunValueName, "\"" + System.Windows.Forms.Application.ExecutablePath + "\"");
+                        else k.DeleteValue(RunValueName, false);
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+    }
+}

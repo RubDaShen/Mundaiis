@@ -1,0 +1,365 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace Mundaiis
+{
+    internal static class Program
+    {
+        internal const string ExitEventName = @"Local\Mundaiis.Exit";
+        internal const string WakeEventName = @"Local\Mundaiis.Wake";
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            string cmd = args.Length > 0 ? args[0].ToLowerInvariant() : "";
+            if (cmd == "--write-icon" && args.Length > 1)
+            {
+                IconArt.WriteIco(args[1]);
+                return 0;
+            }
+            bool stop = cmd == "--exit" || cmd == "--stop" || cmd == "/exit" || cmd == "/stop";
+            bool first;
+            using (var mutex = new Mutex(true, @"Local\Mundaiis.Instance", out first))
+            {
+                if (!first)
+                {
+                    Signal(stop ? ExitEventName : WakeEventName);   // talk to the copy that is already running
+                    return 0;
+                }
+                if (stop) return 0;
+                Native.EnableDpiAwareness();
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using (var app = new SnowApp()) app.Run();
+                GC.KeepAlive(mutex);
+            }
+            return 0;
+        }
+
+        static void Signal(string name)
+        {
+            try { using (EventWaitHandle e = EventWaitHandle.OpenExisting(name)) e.Set(); }
+            catch (Exception) { }
+        }
+    }
+
+    internal sealed class SnowApp : IDisposable
+    {
+        readonly Settings settings = Settings.Load();
+        readonly World world;
+        readonly ID2D1Factory factory = D2D.CreateFactory();
+        readonly List<Overlay> overlays = new List<Overlay>();
+        readonly Dictionary<float, SpriteAtlas> atlases = new Dictionary<float, SpriteAtlas>();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly EventWaitHandle exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEventName);
+        readonly EventWaitHandle wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.WakeEventName);
+        NotifyIcon tray;
+        ContextMenuStrip menu;
+        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem[] densityItems, windItems;
+        volatile bool rebuild = true;
+        volatile bool locked;
+        bool exiting;
+        double lastTick, nextDue, nextTopmost, refreshHz = 60, frameInterval = 1 / 60.0;
+        int vsyncDiv = 1;
+        long lastSignature = long.MinValue;
+
+        public SnowApp()
+        {
+            world = new World(settings);
+            Overlay.DisplayChanged = () => rebuild = true;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+            BuildTray();
+        }
+
+        public void Run()
+        {
+            Native.timeBeginPeriod(1);
+            Application.Idle += OnIdle;
+            Application.Run();
+            Application.Idle -= OnIdle;
+            Native.timeEndPeriod(1);
+        }
+
+        // Runs the animation whenever the message queue is empty, sleeping between frames.
+        void OnIdle(object sender, EventArgs e)
+        {
+            NativeMessage msg;
+            while (!exiting && !Native.PeekMessage(out msg, IntPtr.Zero, 0, 0, Native.PM_NOREMOVE))
+            {
+                double now = clock.Elapsed.TotalSeconds;
+                if (now < nextDue)
+                {
+                    int ms = (int)((nextDue - now) * 1000.0);
+                    if (ms > 0) Native.MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, (uint)ms, Native.QS_ALLINPUT, Native.MWMO_INPUTAVAILABLE);
+                    continue;
+                }
+                Tick(now);
+            }
+        }
+
+        void Tick(double now)
+        {
+            float dt = (float)Math.Max(0.001, Math.Min(0.1, now - lastTick));
+            lastTick = now;
+            if (exitEvent.WaitOne(0)) { Exit(); return; }
+            if (wakeEvent.WaitOne(0)) Wake();
+            if (locked) { nextDue = now + 0.25; return; }      // nobody can see it: rest
+            if (rebuild) Rebuild();
+
+            world.Step(dt);
+
+            bool changed = world.Animating || world.Signature != lastSignature;
+            lastSignature = world.Signature;
+            bool drew = false;
+            foreach (Overlay o in overlays)
+            {
+                o.SetVisible(!o.Mon.Fullscreen);
+                if (!o.Visible || !(changed || o.NeedsFrame)) continue;
+                o.Render(world, now);
+                drew = true;
+            }
+            if (now >= nextTopmost)
+            {
+                foreach (Overlay o in overlays) if (o.Visible) o.KeepOnTop();
+                nextTopmost = now + 2.0;
+            }
+
+            // Pace to the display: draw on every vsyncDiv-th refresh (60 fps on a 120/240 Hz screen).
+            if (drew)
+            {
+                double before = clock.Elapsed.TotalSeconds;
+                Native.DwmFlush();
+                double after = clock.Elapsed.TotalSeconds;
+                if (after - before > 0.0007)
+                    nextDue = after + (vsyncDiv - 1) / refreshHz + (vsyncDiv > 1 ? 0.3 / refreshHz : 0.0);
+                else
+                    nextDue = now + frameInterval;
+            }
+            else
+            {
+                nextDue = now + (world.Animating ? frameInterval : 0.05);   // nothing moving: check 20x a second
+            }
+        }
+
+        void Rebuild()
+        {
+            rebuild = false;
+            foreach (Overlay o in overlays) o.Dispose();
+            overlays.Clear();
+            world.OwnWindows.Clear();
+            List<Display> displays = EnumerateDisplays();
+            world.SetDisplays(displays);
+            refreshHz = 60;
+            foreach (Display d in displays) { if (d.RefreshHz > 1) { refreshHz = d.RefreshHz; break; } }
+            vsyncDiv = Math.Max(1, (int)Math.Floor(refreshHz / 60.0 + 0.25));
+            frameInterval = vsyncDiv / refreshHz;
+            foreach (Display d in displays)
+            {
+                try
+                {
+                    var o = new Overlay(d, factory, AtlasFor(d.Scale), settings.HideFromCapture);
+                    overlays.Add(o);
+                    world.OwnWindows.Add(o.Hwnd);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        SpriteAtlas AtlasFor(float scale)
+        {
+            SpriteAtlas a;
+            if (!atlases.TryGetValue(scale, out a)) { a = new SpriteAtlas(scale); atlases[scale] = a; }
+            return a;
+        }
+
+        static List<Display> EnumerateDisplays()
+        {
+            var list = new List<Display>();
+            MonitorEnumProc callback = (IntPtr h, IntPtr dc, ref RECT r, IntPtr data) =>
+            {
+                var mi = new MONITORINFOEX();
+                mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+                if (!Native.GetMonitorInfo(h, ref mi)) return true;
+                var d = new Display();
+                d.Bounds = mi.rcMonitor;
+                d.Work = mi.rcWork;
+                try
+                {
+                    uint dx, dy;
+                    if (Native.GetDpiForMonitor(h, 0, out dx, out dy) == 0 && dx > 0) d.Scale = dx / 96f;
+                }
+                catch (Exception) { }
+                var dm = new DEVMODE();
+                dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+                if (Native.EnumDisplaySettings(mi.szDevice, Native.ENUM_CURRENT_SETTINGS, ref dm)) d.RefreshHz = dm.dmDisplayFrequency;
+                if ((mi.dwFlags & 1) != 0) list.Insert(0, d); else list.Add(d);     // primary first
+                return true;
+            };
+            Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero);
+            GC.KeepAlive(callback);
+            return list;
+        }
+
+        // ------------------------------------------------------------------ tray icon
+
+        void BuildTray()
+        {
+            menu = new ContextMenuStrip();
+            pauseItem = new ToolStripMenuItem("", null, (s, e) => TogglePause());
+            menu.Items.Add(pauseItem);
+            menu.Items.Add(new ToolStripSeparator());
+
+            var density = new ToolStripMenuItem("Snowfall");
+            string[] densityNames = { "Light", "Moderate", "Heavy", "Blizzard" };
+            densityItems = new ToolStripMenuItem[densityNames.Length];
+            for (int i = 0; i < densityNames.Length; i++)
+            {
+                int v = i;
+                densityItems[i] = new ToolStripMenuItem(densityNames[i], null, (s, e) => SetDensity(v));
+                density.DropDownItems.Add(densityItems[i]);
+            }
+            menu.Items.Add(density);
+
+            var wind = new ToolStripMenuItem("Wind");
+            string[] windNames = { "Calm", "Breezy", "Gusty" };
+            windItems = new ToolStripMenuItem[windNames.Length];
+            for (int i = 0; i < windNames.Length; i++)
+            {
+                int v = i;
+                windItems[i] = new ToolStripMenuItem(windNames[i], null, (s, e) => { settings.Wind = v; Changed(); });
+                wind.DropDownItems.Add(windItems[i]);
+            }
+            menu.Items.Add(wind);
+            menu.Items.Add(new ToolStripSeparator());
+
+            windowsItem = new ToolStripMenuItem("Snow piles up on windows", null,
+                (s, e) => { settings.PileOnWindows = !settings.PileOnWindows; Changed(); });
+            taskbarItem = new ToolStripMenuItem("Snow piles up on the taskbar", null,
+                (s, e) => { settings.PileOnTaskbar = !settings.PileOnTaskbar; Changed(); });
+            fullscreenItem = new ToolStripMenuItem("Hide during full-screen apps", null,
+                (s, e) => { settings.HideInFullscreen = !settings.HideInFullscreen; Changed(); });
+            captureItem = new ToolStripMenuItem("Hide from screenshots && screen sharing", null, (s, e) =>
+            {
+                settings.HideFromCapture = !settings.HideFromCapture;
+                foreach (Overlay o in overlays) o.SetCaptureExcluded(settings.HideFromCapture);
+                Changed();
+            });
+            menu.Items.Add(windowsItem);
+            menu.Items.Add(taskbarItem);
+            menu.Items.Add(fullscreenItem);
+            menu.Items.Add(captureItem);
+            menu.Items.Add(new ToolStripMenuItem("Shake all the snow off", null, (s, e) => world.ShakeAll()));
+            menu.Items.Add(new ToolStripSeparator());
+            startupItem = new ToolStripMenuItem("Start with Windows", null, (s, e) =>
+            {
+                Settings.StartWithWindows = !Settings.StartWithWindows;
+                RefreshMenu();
+            });
+            menu.Items.Add(startupItem);
+            menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => Exit()));
+            menu.Opening += (s, e) => RefreshMenu();
+
+            tray = new NotifyIcon();
+            tray.Icon = IconArt.MakeIcon(Math.Max(16, Native.GetSystemMetrics(Native.SM_CXSMICON)));
+            tray.ContextMenuStrip = menu;
+            tray.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) TogglePause(); };
+            tray.Visible = true;
+            RefreshMenu();
+
+            if (!settings.Welcomed)
+            {
+                settings.Welcomed = true;
+                settings.Save();
+                tray.ShowBalloonTip(8000, "It's snowing! \u2744",
+                    "Snow piles up on your windows and taskbar. Drag a window quickly to shake it off. " +
+                    "Right-click the snowflake in the tray for options.", ToolTipIcon.None);
+            }
+        }
+
+        void RefreshMenu()
+        {
+            pauseItem.Text = settings.Paused ? "\u2744  Let it snow" : "Pause snowfall";
+            for (int i = 0; i < densityItems.Length; i++) densityItems[i].Checked = settings.Density == i;
+            for (int i = 0; i < windItems.Length; i++) windItems[i].Checked = settings.Wind == i;
+            windowsItem.Checked = settings.PileOnWindows;
+            taskbarItem.Checked = settings.PileOnTaskbar;
+            fullscreenItem.Checked = settings.HideInFullscreen;
+            captureItem.Checked = settings.HideFromCapture;
+            startupItem.Checked = Settings.StartWithWindows;
+            tray.Text = settings.Paused ? "Mundaiis (paused)" : "Mundaiis";
+        }
+
+        void Changed()
+        {
+            settings.Save();
+            RefreshMenu();
+        }
+
+        void TogglePause()
+        {
+            settings.Paused = !settings.Paused;
+            Changed();
+        }
+
+        void SetDensity(int v)
+        {
+            settings.Density = v;
+            world.ApplyDensity();
+            Changed();
+        }
+
+        void Wake()
+        {
+            if (settings.Paused) TogglePause();
+            tray.ShowBalloonTip(4000, "Mundaiis", "It's already running. The snowflake is in your system tray.", ToolTipIcon.None);
+        }
+
+        void OnDisplaySettingsChanged(object sender, EventArgs e) { rebuild = true; }
+
+        void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            switch (e.Reason)
+            {
+                case SessionSwitchReason.SessionLock:
+                case SessionSwitchReason.ConsoleDisconnect:
+                case SessionSwitchReason.RemoteDisconnect:
+                    locked = true;
+                    break;
+                case SessionSwitchReason.SessionUnlock:
+                case SessionSwitchReason.ConsoleConnect:
+                case SessionSwitchReason.RemoteConnect:
+                    locked = false;
+                    foreach (Overlay o in overlays) o.NeedsFrame = true;
+                    break;
+            }
+        }
+
+        void Exit()
+        {
+            if (exiting) return;
+            exiting = true;
+            tray.Visible = false;
+            Application.ExitThread();
+        }
+
+        public void Dispose()
+        {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+            foreach (Overlay o in overlays) o.Dispose();
+            overlays.Clear();
+            D2D.Release(factory);
+            if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            if (menu != null) menu.Dispose();
+            exitEvent.Close();
+            wakeEvent.Close();
+        }
+    }
+}

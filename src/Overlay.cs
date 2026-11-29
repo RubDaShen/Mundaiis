@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+namespace Mundaiis
+{
+    /// A transparent, click-through, always-on-top window covering one display, drawn with Direct2D.
+    internal sealed class Overlay : IDisposable
+    {
+        const string ClassName = "MundaiisOverlay";
+        static WndProc wndProc;            // kept alive for as long as the class is registered
+        static bool registered;
+        public static Action DisplayChanged;
+
+        public readonly Display Mon;
+        public readonly IntPtr Hwnd;
+        public bool NeedsFrame = true;
+        readonly ID2D1Factory factory;
+        readonly SpriteAtlas atlas;
+        readonly int width, height;
+        readonly Dictionary<Surface, PileTexture> textures = new Dictionary<Surface, PileTexture>();
+        readonly List<Surface> deadScratch = new List<Surface>();
+        ID2D1HwndRenderTarget rt;
+        ID2D1Bitmap atlasBitmap;
+        IntPtr atlasPtr;
+        bool visible = true, revealed;
+        double retryAt;
+
+        sealed class PileTexture
+        {
+            public ID2D1Bitmap Bitmap;
+            public IntPtr Ptr;
+            public int W, BH, Version;
+        }
+
+        public Overlay(Display mon, ID2D1Factory factory, SpriteAtlas atlas, bool hideFromCapture)
+        {
+            Mon = mon;
+            this.factory = factory;
+            this.atlas = atlas;
+            IntPtr inst = Native.GetModuleHandle(null);
+            if (!registered)
+            {
+                wndProc = WindowProc;
+                var wc = new WNDCLASSEX();
+                wc.cbSize = Marshal.SizeOf(typeof(WNDCLASSEX));
+                wc.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(wndProc);
+                wc.hInstance = inst;
+                wc.lpszClassName = ClassName;
+                Native.RegisterClassEx(ref wc);
+                registered = true;
+            }
+            // One pixel short of the full display, so the shell never mistakes us for a full-screen app.
+            width = mon.Bounds.Width;
+            height = mon.Bounds.Height - 1;
+            int ex = Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST
+                   | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
+            Hwnd = Native.CreateWindowEx(ex, ClassName, "Mundaiis", Native.WS_POPUP,
+                mon.Bounds.Left, mon.Bounds.Top, width, height, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero);
+            if (Hwnd == IntPtr.Zero) throw new InvalidOperationException("Could not create the snow window.");
+            Native.SetLayeredWindowAttributes(Hwnd, 0, 0, Native.LWA_ALPHA);     // invisible until the first frame
+            var glass = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            Native.DwmExtendFrameIntoClientArea(Hwnd, ref glass);                // per-pixel alpha from our drawing
+            SetCaptureExcluded(hideFromCapture);
+            Native.ShowWindow(Hwnd, Native.SW_SHOWNOACTIVATE);
+        }
+
+        static IntPtr WindowProc(IntPtr h, uint msg, IntPtr wp, IntPtr lp)
+        {
+            switch (msg)
+            {
+                case Native.WM_NCHITTEST: return new IntPtr(Native.HTTRANSPARENT);
+                case Native.WM_MOUSEACTIVATE: return new IntPtr(Native.MA_NOACTIVATE);
+                case Native.WM_ERASEBKGND: return new IntPtr(1);
+                case Native.WM_PAINT: Native.ValidateRect(h, IntPtr.Zero); return IntPtr.Zero;
+                case Native.WM_DISPLAYCHANGE:
+                case Native.WM_DPICHANGED:
+                    Notify();
+                    return IntPtr.Zero;
+                case Native.WM_SETTINGCHANGE:
+                    if (wp.ToInt64() == Native.SPI_SETWORKAREA) Notify();
+                    break;
+            }
+            return Native.DefWindowProc(h, msg, wp, lp);
+        }
+
+        static void Notify()
+        {
+            Action a = DisplayChanged;
+            if (a != null) a();
+        }
+
+        public bool Visible { get { return visible; } }
+
+        public void SetVisible(bool v)
+        {
+            if (v == visible) return;
+            visible = v;
+            if (v)
+            {
+                Native.ShowWindow(Hwnd, Native.SW_SHOWNOACTIVATE);
+                KeepOnTop();
+                NeedsFrame = true;
+            }
+            else Native.ShowWindow(Hwnd, Native.SW_HIDE);
+        }
+
+        public void KeepOnTop()
+        {
+            Native.SetWindowPos(Hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+        }
+
+        public void SetCaptureExcluded(bool on)
+        {
+            try { Native.SetWindowDisplayAffinity(Hwnd, on ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE); }
+            catch (Exception) { }
+        }
+
+        bool EnsureDevice(double now)
+        {
+            if (rt != null) return true;
+            if (now < retryAt) return false;
+            var rtp = new D2D_RENDER_TARGET_PROPERTIES();
+            rtp.PixelFormat.Format = D2D.DXGI_FORMAT_B8G8R8A8_UNORM;
+            rtp.PixelFormat.AlphaMode = D2D.ALPHA_MODE_PREMULTIPLIED;
+            rtp.DpiX = 96f;
+            rtp.DpiY = 96f;
+            var hp = new D2D_HWND_RENDER_TARGET_PROPERTIES();
+            hp.Hwnd = Hwnd;
+            hp.PixelSize = new D2D_SIZE_U(width, height);
+            hp.PresentOptions = D2D.PRESENT_OPTIONS_IMMEDIATELY;     // we pace frames ourselves
+            ID2D1HwndRenderTarget target;
+            int hr = factory.CreateHwndRenderTarget(ref rtp, ref hp, out target);
+            if (hr < 0 || target == null) { retryAt = now + 2.0; return false; }
+            rt = target;
+            atlasBitmap = CreateBitmap(atlas.Pixels, atlas.Width, atlas.Height);
+            if (atlasBitmap == null) { ReleaseDevice(); retryAt = now + 2.0; return false; }
+            atlasPtr = Marshal.GetComInterfaceForObject(atlasBitmap, typeof(ID2D1Bitmap));
+            return true;
+        }
+
+        void ReleaseDevice()
+        {
+            foreach (PileTexture t in textures.Values) FreeTexture(t);
+            textures.Clear();
+            if (atlasPtr != IntPtr.Zero) { Marshal.Release(atlasPtr); atlasPtr = IntPtr.Zero; }
+            D2D.Release(atlasBitmap);
+            atlasBitmap = null;
+            D2D.Release(rt);
+            rt = null;
+        }
+
+        static void FreeTexture(PileTexture t)
+        {
+            if (t.Ptr != IntPtr.Zero) { Marshal.Release(t.Ptr); t.Ptr = IntPtr.Zero; }
+            D2D.Release(t.Bitmap);
+            t.Bitmap = null;
+        }
+
+        unsafe ID2D1Bitmap CreateBitmap(uint[] pixels, int w, int h)
+        {
+            D2D_BITMAP_PROPERTIES props = D2D.BitmapProperties();
+            ID2D1Bitmap bmp;
+            int hr;
+            fixed (uint* p = pixels) hr = rt.CreateBitmap(new D2D_SIZE_U(w, h), (IntPtr)p, (uint)(w * 4), ref props, out bmp);
+            return hr < 0 ? null : bmp;
+        }
+
+        unsafe void Upload(PileTexture t, Surface s, int c0, int c1)
+        {
+            var r = new D2D_RECT_U((uint)c0, 0u, (uint)c1, (uint)s.BH);
+            fixed (uint* p = s.Pixels) t.Bitmap.CopyFromMemory(ref r, (IntPtr)(p + c0), (uint)(s.W * 4));
+        }
+
+        PileTexture TextureFor(Surface s)
+        {
+            PileTexture t;
+            if (textures.TryGetValue(s, out t) && (t.W != s.W || t.BH != s.BH))
+            {
+                FreeTexture(t);
+                textures.Remove(s);
+                t = null;
+            }
+            if (t == null)
+            {
+                ID2D1Bitmap bmp = CreateBitmap(s.Pixels, s.W, s.BH);
+                if (bmp == null) return null;
+                t = new PileTexture();
+                t.Bitmap = bmp;
+                t.Ptr = Marshal.GetComInterfaceForObject(bmp, typeof(ID2D1Bitmap));
+                t.W = s.W;
+                t.BH = s.BH;
+                t.Version = s.Version;
+                textures[s] = t;
+                return t;
+            }
+            if (t.Version != s.Version)
+            {
+                if (t.Version == s.Version - 1 && s.UploadMax > s.UploadMin) Upload(t, s, s.UploadMin, s.UploadMax);
+                else Upload(t, s, 0, s.W);
+                t.Version = s.Version;
+            }
+            return t;
+        }
+
+        public void Render(World w, double now)
+        {
+            if (!visible || !EnsureDevice(now)) return;
+            RECT b = Mon.Bounds;
+            float ox = b.Left, oy = b.Top;
+            rt.BeginDraw();
+            var clear = new D2D_COLOR_F();
+            rt.Clear(ref clear);
+
+            // 1. snow piles, back-most first, with whatever is behind other windows cut away
+            List<Surface> list = w.Surfaces;
+            for (int k = 0; k < list.Count; k++)
+            {
+                Surface s = list[k];
+                if (!s.HasSnow) continue;
+                var pr = new RECT(s.Left, s.BitmapTop, s.Right, s.BitmapTop + s.BH);
+                if (!pr.Intersects(b)) continue;
+                PileTexture t = TextureFor(s);
+                if (t == null) continue;
+                var dest = new D2D_RECT_F(pr.Left - ox, pr.Top - oy, pr.Right - ox, pr.Bottom - oy);
+                var src = new D2D_RECT_F(0f, 0f, s.W, s.BH);
+                List<RECT> parts = w.VisiblePieces(pr, s.Z);
+                if (parts.Count == 1 && parts[0].SameAs(pr))
+                {
+                    rt.DrawBitmap(t.Ptr, ref dest, 1f, D2D.INTERPOLATION_NEAREST, ref src);
+                    continue;
+                }
+                for (int p = 0; p < parts.Count; p++)
+                {
+                    RECT q = parts[p];
+                    var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
+                    rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
+                    rt.DrawBitmap(t.Ptr, ref dest, 1f, D2D.INTERPOLATION_NEAREST, ref src);
+                    rt.PopAxisAlignedClip();
+                }
+            }
+
+            // 2. twinkles on the snow
+            var sparkSrc = new D2D_RECT_F(atlas.SparkleX, 1, atlas.SparkleX + atlas.SparkleSize, 1 + atlas.SparkleSize);
+            for (int i = 0; i < w.Sparkles.Count; i++)
+            {
+                Sparkle sp = w.Sparkles[i];
+                Surface s = sp.S;
+                float x = s.Left + sp.Col + 0.5f;
+                float y = s.Top + s.BaseOff[sp.Col] - s.H[sp.Col] + 0.6f * s.Scale;
+                if (x < b.Left || x > b.Right || y < b.Top || y > b.Bottom) continue;
+                if (w.IsCovered((int)x, (int)y - 1, s.Z)) continue;
+                float e = (float)Math.Sin(Math.PI * sp.T / sp.Dur);
+                float half = atlas.SparkleSize * sp.Size * (0.55f + 0.45f * e) * 0.5f;
+                var d = new D2D_RECT_F(x - ox - half, y - oy - half, x - ox + half, y - oy + half);
+                rt.DrawBitmap(atlasPtr, ref d, e * e, D2D.INTERPOLATION_LINEAR, ref sparkSrc);
+            }
+
+            // 3. clumps falling off ledges
+            for (int i = 0; i < w.Clumps.Count; i++)
+            {
+                Clump c = w.Clumps[i];
+                if (c.R2 > 0f) Sprite(c.X + c.Ox, c.Y + c.Oy, c.R2, 0.97f, ox, oy, b);
+                Sprite(c.X, c.Y, c.R, 0.97f, ox, oy, b);
+            }
+
+            // 4. snowflakes, far to near
+            Flake[] fl = w.Flakes;
+            for (int i = 0; i < fl.Length; i++)
+            {
+                if (fl[i].Resting) continue;
+                Sprite(fl[i].X, fl[i].Y, fl[i].R, fl[i].Alpha, ox, oy, b);
+            }
+
+            int hr = rt.EndDraw(IntPtr.Zero, IntPtr.Zero);
+            if (hr < 0)
+            {
+                ReleaseDevice();          // device lost (driver reset, sleep...): rebuild next frame
+                retryAt = now + 0.5;
+                return;
+            }
+            NeedsFrame = false;
+            if (!revealed)
+            {
+                revealed = true;
+                Native.SetLayeredWindowAttributes(Hwnd, 0, 255, Native.LWA_ALPHA);
+            }
+            if ((w.Frame & 31) == 0) SweepTextures();
+        }
+
+        void Sprite(float x, float y, float r, float alpha, float ox, float oy, RECT b)
+        {
+            float reach = 3f * r + 4f;
+            if (x + reach < b.Left || x - reach > b.Right || y + reach < b.Top || y - reach > b.Bottom) return;
+            int k = atlas.BucketFor(r);
+            float half = atlas.CellSize[k] * (r / atlas.Radius[k]) * 0.5f;
+            float cx = x - ox, cy = y - oy;
+            var d = new D2D_RECT_F(cx - half, cy - half, cx + half, cy + half);
+            var src = new D2D_RECT_F(atlas.CellX[k], 1, atlas.CellX[k] + atlas.CellSize[k], 1 + atlas.CellSize[k]);
+            rt.DrawBitmap(atlasPtr, ref d, alpha, D2D.INTERPOLATION_LINEAR, ref src);
+        }
+
+        void SweepTextures()
+        {
+            deadScratch.Clear();
+            foreach (var kv in textures) if (kv.Key.Dead) deadScratch.Add(kv.Key);
+            foreach (Surface s in deadScratch)
+            {
+                FreeTexture(textures[s]);
+                textures.Remove(s);
+            }
+        }
+
+        public void Dispose()
+        {
+            ReleaseDevice();
+            Native.DestroyWindow(Hwnd);
+        }
+    }
+}

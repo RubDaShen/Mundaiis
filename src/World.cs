@@ -1,0 +1,660 @@
+using System;
+using System.Collections.Generic;
+
+namespace Mundaiis
+{
+    internal sealed class Display
+    {
+        public RECT Bounds, Work;
+        public float Scale = 1f;
+        public int RefreshHz;
+        public bool Fullscreen;
+    }
+
+    internal struct Occluder
+    {
+        public IntPtr Hwnd;
+        public RECT Rect;
+        public int Z;
+        public bool Taskbar, Zoomed;
+    }
+
+    internal struct Flake
+    {
+        public float X, Y, R, Alpha, Speed, SwayAmp, SwayFreq, Phase, Depth;
+        public int Home;          // display it falls on
+        public bool Resting;      // finished falling while snowfall is paused
+    }
+
+    internal sealed class Clump
+    {
+        public float X, Y, VX, VY, R, Scale;
+        public float Ox, Oy, R2;  // a second, smaller lump stuck to it, so it isn't a perfect ball
+        public Surface Source;    // the ledge it fell off (it never lands back there)
+    }
+
+    internal struct Sparkle
+    {
+        public Surface S;
+        public int Col;
+        public float T, Dur, Size;
+    }
+
+    /// Everything that moves: the snowflakes, the windows they land on, the piles and what falls off them.
+    internal sealed class World
+    {
+        static readonly int[] FlakesPer1080p = { 140, 300, 560, 1000 };
+        static readonly float[] Accumulation = { 0.9f, 1.25f, 1.5f, 1.9f };
+        static readonly float[] WindAmp = { 7f, 24f, 52f };
+        static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
+        const int MaxClumps = 3500;
+
+        public readonly Settings Settings;
+        public readonly List<Display> Displays = new List<Display>();
+        public readonly List<Occluder> Occluders = new List<Occluder>();      // front-most first
+        public readonly List<Surface> Surfaces = new List<Surface>();         // back-most first
+        public readonly List<Clump> Clumps = new List<Clump>();
+        public readonly List<Sparkle> Sparkles = new List<Sparkle>();
+        public readonly HashSet<IntPtr> OwnWindows = new HashSet<IntPtr>();
+        public Flake[] Flakes = new Flake[0];
+        public double Time;
+        public int Frame;
+        public bool Animating;
+        public long Signature;
+
+        readonly Dictionary<IntPtr, Surface> windowSurfaces = new Dictionary<IntPtr, Surface>();
+        readonly List<Surface> grounds = new List<Surface>();
+        readonly Dictionary<IntPtr, WinInfo> infos = new Dictionary<IntPtr, WinInfo>();
+        readonly List<IntPtr> enumList = new List<IntPtr>();
+        readonly List<IntPtr> scratch = new List<IntPtr>();
+        readonly EnumWindowsProc enumProc;
+        readonly Random rnd = new Random();
+        List<RECT> pieces = new List<RECT>(), piecesTmp = new List<RECT>();
+        readonly float windP1, windP2, windP3, windDir;
+        double nextFullscreenCheck;
+        int activeFlakes;
+        RECT virtualBounds;
+
+        sealed class WinInfo
+        {
+            public string Class;
+            public bool Ignore, Taskbar, HasFrame, Cloaked;
+            public RECT LastRect, Frame;
+            public double CloakCheck;
+            public int Seen;
+        }
+
+        public World(Settings settings)
+        {
+            Settings = settings;
+            enumProc = (h, l) => { enumList.Add(h); return true; };
+            windP1 = R01() * 6.283f;
+            windP2 = R01() * 6.283f;
+            windP3 = R01() * 6.283f;
+            windDir = rnd.Next(2) == 0 ? -1f : 1f;
+        }
+
+        float R01() { return (float)rnd.NextDouble(); }
+        float BaseScale { get { return Displays.Count > 0 ? Displays[0].Scale : 1f; } }
+
+        // ------------------------------------------------------------------ setup
+
+        public void SetDisplays(List<Display> list)
+        {
+            foreach (Surface s in windowSurfaces.Values) s.Dead = true;
+            foreach (Surface s in grounds) s.Dead = true;
+            windowSurfaces.Clear();
+            grounds.Clear();
+            Surfaces.Clear();
+            Clumps.Clear();
+            Sparkles.Clear();
+            Displays.Clear();
+            Displays.AddRange(list);
+            Flakes = new Flake[0];
+            if (Displays.Count == 0) return;
+            virtualBounds = Displays[0].Bounds;
+            foreach (Display d in Displays)
+            {
+                RECT b = d.Bounds;
+                virtualBounds = new RECT(Math.Min(virtualBounds.Left, b.Left), Math.Min(virtualBounds.Top, b.Top),
+                                         Math.Max(virtualBounds.Right, b.Right), Math.Max(virtualBounds.Bottom, b.Bottom));
+                var g = new Surface(IntPtr.Zero, SurfaceKind.Ground, b.Left, b.Bottom - 1, b.Right, d.Scale, rnd.Next());
+                g.Z = int.MaxValue;
+                grounds.Add(g);
+            }
+            ApplyDensity();
+        }
+
+        /// Sizes the flake population to the snowfall setting, keeping the flakes already in the air.
+        public void ApplyDensity()
+        {
+            var list = new List<Flake>();
+            for (int di = 0; di < Displays.Count; di++)
+            {
+                Display d = Displays[di];
+                double logicalArea = (double)d.Bounds.Width * d.Bounds.Height / (d.Scale * d.Scale);
+                int want = (int)(FlakesPer1080p[Settings.Density] * logicalArea / (1920.0 * 1080.0));
+                int have = 0;
+                for (int i = 0; i < Flakes.Length && have < want; i++)
+                {
+                    if (Flakes[i].Home != di) continue;
+                    list.Add(Flakes[i]);
+                    have++;
+                }
+                for (; have < want; have++)
+                {
+                    var f = new Flake();
+                    f.Home = di;
+                    f.Depth = (float)Math.Pow(rnd.NextDouble(), 1.35);
+                    Spawn(ref f, true);
+                    if (Settings.Paused) f.Resting = true;
+                    list.Add(f);
+                }
+            }
+            list.Sort((a, b) => a.Depth.CompareTo(b.Depth));    // far, small flakes are drawn first
+            Flakes = list.ToArray();
+        }
+
+        void Spawn(ref Flake f, bool spreadAbove)
+        {
+            Display d = Displays[f.Home];
+            float s = d.Scale, depth = f.Depth;
+            float storm = Settings.Density == 3 ? 1.3f : 1f;
+            f.R = s * (0.7f + 2.5f * (float)Math.Pow(depth, 1.25)) * (0.88f + 0.24f * R01());
+            f.Alpha = 0.5f + 0.5f * depth;
+            f.Speed = s * (40f + 72f * depth) * (0.85f + 0.3f * R01()) * storm;
+            f.SwayAmp = s * (3f + 12f * depth) * (0.5f + 0.5f * R01());
+            f.SwayFreq = 0.6f + 1.1f * R01();
+            f.Phase = R01() * 6.283f;
+            f.X = d.Bounds.Left + R01() * d.Bounds.Width;
+            f.Y = spreadAbove
+                ? d.Bounds.Top - R01() * d.Bounds.Height * 0.9f - f.R
+                : d.Bounds.Top - f.R - 2f - R01() * 30f * s;
+            f.Resting = false;
+        }
+
+        // ------------------------------------------------------------------ per frame
+
+        public void Step(float dt)
+        {
+            Time += dt;
+            Frame++;
+            if (Displays.Count == 0) { Animating = false; return; }
+            TrackWindows();
+            Reconcile(dt);
+            if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
+            UpdateFlakes(dt);
+            UpdateClumps(dt);
+            UpdatePiles(dt);
+            UpdateSparkles(dt);
+            for (int i = 0; i < Surfaces.Count; i++) Surfaces[i].RenderDirty();
+
+            Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0;
+            long sig = 17;
+            foreach (Surface s in Surfaces)
+            {
+                if (!s.HasSnow) continue;
+                sig = sig * 31 + s.Left; sig = sig * 31 + s.Top; sig = sig * 31 + s.Right;
+                sig = sig * 31 + s.Z; sig = sig * 31 + s.Version;
+            }
+            foreach (Occluder o in Occluders)
+            {
+                sig = sig * 31 + o.Rect.Left; sig = sig * 31 + o.Rect.Top;
+                sig = sig * 31 + o.Rect.Right; sig = sig * 31 + o.Rect.Bottom;
+            }
+            Signature = sig;
+        }
+
+        /// Lists the visible windows front to back, with the frame bounds you actually see.
+        void TrackWindows()
+        {
+            enumList.Clear();
+            Native.EnumWindows(enumProc, IntPtr.Zero);
+            Occluders.Clear();
+            int z = 0;
+            for (int k = 0; k < enumList.Count; k++)
+            {
+                IntPtr h = enumList[k];
+                if (OwnWindows.Contains(h) || !Native.IsWindowVisible(h)) continue;
+                WinInfo info;
+                if (!infos.TryGetValue(h, out info))
+                {
+                    info = new WinInfo();
+                    info.Class = Native.ClassNameOf(h);
+                    info.Taskbar = info.Class == "Shell_TrayWnd" || info.Class == "Shell_SecondaryTrayWnd";
+                    info.Ignore = info.Class == "Progman" || info.Class == "WorkerW";
+                    info.CloakCheck = -1;
+                    infos[h] = info;
+                }
+                info.Seen = Frame;
+                if (info.Ignore || Native.IsIconic(h)) continue;
+                int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                if (!info.Taskbar)
+                {
+                    if ((ex & (Native.WS_EX_TOOLWINDOW | Native.WS_EX_TRANSPARENT)) != 0) continue;
+                    if ((ex & Native.WS_EX_LAYERED) != 0)
+                    {
+                        uint key, flags; byte alpha;
+                        if (Native.GetLayeredWindowAttributes(h, out key, out alpha, out flags)
+                            && (flags & Native.LWA_ALPHA) != 0 && alpha < 10) continue;
+                    }
+                    if (Time >= info.CloakCheck)
+                    {
+                        info.Cloaked = Native.IsCloaked(h);       // hidden UWP apps, other virtual desktops
+                        info.CloakCheck = Time + 0.25 + rnd.NextDouble() * 0.15;
+                    }
+                    if (info.Cloaked) continue;
+                }
+                RECT wr;
+                if (!Native.GetWindowRect(h, out wr)) continue;
+                if (!info.HasFrame || !wr.SameAs(info.LastRect))
+                {
+                    RECT fr;
+                    info.LastRect = wr;
+                    info.Frame = Native.TryGetFrameBounds(h, out fr) && !fr.IsEmpty ? fr : wr;
+                    info.HasFrame = true;
+                }
+                RECT r = info.Frame;
+                if (r.Width < 40 || r.Height < 24 || !OnAnyDisplay(r)) continue;
+                if (!info.Taskbar && (ex & Native.WS_EX_TOPMOST) != 0 && (ex & Native.WS_EX_LAYERED) != 0 && CoversADisplay(r))
+                    continue;                                     // invisible full-screen overlays from other apps
+                Occluder o;
+                o.Hwnd = h;
+                o.Rect = r;
+                o.Z = z++;
+                o.Taskbar = info.Taskbar;
+                o.Zoomed = !info.Taskbar && Native.IsZoomed(h);
+                Occluders.Add(o);
+            }
+            if ((Frame & 255) == 0)
+            {
+                scratch.Clear();
+                foreach (var kv in infos) if (Frame - kv.Value.Seen > 120) scratch.Add(kv.Key);
+                foreach (IntPtr h in scratch) infos.Remove(h);
+            }
+        }
+
+        bool OnAnyDisplay(RECT r)
+        {
+            foreach (Display d in Displays) if (d.Bounds.Intersects(r)) return true;
+            return false;
+        }
+
+        bool CoversADisplay(RECT r)
+        {
+            foreach (Display d in Displays) if (r.Covers(d.Bounds)) return true;
+            return false;
+        }
+
+        Display DisplayAt(int x, int y)
+        {
+            foreach (Display d in Displays) if (d.Bounds.Contains(x, y)) return d;
+            return null;
+        }
+
+        /// Matches ledges to windows: new windows get a ledge, moved ones carry (or shake off) their
+        /// snow, and closed, minimised or maximised ones drop theirs.
+        void Reconcile(float dt)
+        {
+            for (int k = 0; k < Occluders.Count; k++)
+            {
+                Occluder o = Occluders[k];
+                Display d = DisplayAt(o.Rect.Left + o.Rect.Width / 2, o.Rect.Top);
+                bool eligible = d != null && o.Rect.Top > d.Bounds.Top + (int)(4 * d.Scale);
+                if (o.Taskbar)
+                    eligible = eligible && Settings.PileOnTaskbar
+                               && Math.Min(o.Rect.Bottom, d.Bounds.Bottom) - o.Rect.Top >= (int)(8 * d.Scale);
+                else
+                    eligible = eligible && Settings.PileOnWindows && !o.Zoomed;
+
+                Surface s;
+                windowSurfaces.TryGetValue(o.Hwnd, out s);
+                if (!eligible)
+                {
+                    if (s != null) { Release(s, 1f, 0f, 0f); s.Dead = true; windowSurfaces.Remove(o.Hwnd); }
+                    continue;
+                }
+                if (s == null)
+                {
+                    s = new Surface(o.Hwnd, o.Taskbar ? SurfaceKind.Taskbar : SurfaceKind.Window,
+                                    o.Rect.Left, o.Rect.Top, o.Rect.Right, d.Scale, rnd.Next());
+                    windowSurfaces[o.Hwnd] = s;
+                }
+                else if (o.Rect.Width != s.W) Resize(s, o.Rect);
+                else if (o.Rect.Left != s.Left || o.Rect.Top != s.Top) Move(s, o.Rect, dt);
+                s.Z = o.Z;
+                s.SeenFrame = Frame;
+            }
+
+            scratch.Clear();
+            foreach (var kv in windowSurfaces) if (kv.Value.SeenFrame != Frame) scratch.Add(kv.Key);
+            foreach (IntPtr h in scratch)
+            {
+                Surface s = windowSurfaces[h];
+                Release(s, 1f, 0f, 0f);
+                s.Dead = true;
+                windowSurfaces.Remove(h);
+            }
+
+            Surfaces.Clear();
+            if (Settings.PileOnTaskbar) Surfaces.AddRange(grounds);
+            foreach (Surface s in windowSurfaces.Values) Surfaces.Add(s);
+            Surfaces.Sort(BackToFront);
+        }
+
+        void Move(Surface s, RECT r, float dt)
+        {
+            float step = Math.Max(dt, 0.004f);
+            float dx = r.Left - s.Left, dy = r.Top - s.Top;
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            float speed = dist / step / s.Scale;                  // logical pixels per second
+            float f = dist > 400f * s.Scale ? 1f : MathX.Clamp((speed - 160f) / 1600f, 0f, 0.35f);
+            if (f > 0f && s.HasSnow) Release(s, f, dx / step * 0.35f, Math.Min(0f, dy / step) * 0.25f);
+            s.Left = r.Left;
+            s.Right = r.Right;
+            s.Top = r.Top;
+        }
+
+        void Resize(Surface s, RECT r)
+        {
+            if (s.HasSnow)
+            {
+                Release(s, 1f, 0f, 0f, 0, r.Left - s.Left);                // snow past the new edges falls off
+                Release(s, 1f, 0f, 0f, r.Right - s.Left, s.W);
+            }
+            s.Top = r.Top;
+            s.Layout(r.Left, r.Right, s.H, s.Left);
+        }
+
+        void Release(Surface s, float fraction, float vx, float vy)
+        {
+            Release(s, fraction, vx, vy, 0, s.W);
+        }
+
+        /// Turns a fraction of the snow in columns [c0, c1) into falling clumps.
+        void Release(Surface s, float fraction, float vx, float vy, int c0, int c1)
+        {
+            if (c0 < 0) c0 = 0;
+            if (c1 > s.W) c1 = s.W;
+            if (c0 >= c1) return;
+            float sc = s.Scale;
+            float maxVol = (float)Math.PI * (3.2f * sc) * (3.2f * sc);
+            float minVol = 0.6f * sc * sc;
+            float acc = 0f;
+            int segStart = c0;
+            int segLen = (int)(4f * sc) + rnd.Next((int)(4f * sc) + 1);
+            for (int i = c0; i < c1; i++)
+            {
+                float take = s.H[i] * fraction;
+                if (take > 0f) { s.H[i] -= take; acc += take; }
+                if (i - segStart < segLen && i != c1 - 1) continue;
+                while (acc > minVol)
+                {
+                    float v = Math.Min(acc, maxVol * (0.3f + 0.7f * R01()));
+                    acc -= v;
+                    if (Clumps.Count >= MaxClumps) continue;
+                    var c = new Clump();
+                    c.Scale = sc;
+                    c.Source = s;
+                    // split the volume between a main lump and a smaller one stuck to its side
+                    float split = 0.62f + 0.2f * R01();
+                    c.R = (float)Math.Sqrt(v * split / Math.PI);
+                    c.R2 = c.R > 1.6f * sc ? (float)Math.Sqrt(v * (1f - split) / Math.PI) : 0f;
+                    double ang = R01() * Math.PI * 2;
+                    c.Ox = (float)Math.Cos(ang) * c.R * 0.7f;
+                    c.Oy = (float)Math.Sin(ang) * c.R * 0.7f;
+                    c.X = s.Left + segStart + R01() * (i - segStart + 1);
+                    c.Y = s.Top + s.BaseOff[i] - s.H[i] - R01() * take - c.R;
+                    c.VX = vx + (R01() - 0.5f) * 40f * sc;
+                    c.VY = vy - R01() * 35f * sc;
+                    Clumps.Add(c);
+                }
+                segStart = i + 1;
+                segLen = (int)(4f * sc) + rnd.Next((int)(4f * sc) + 1);
+            }
+            s.MarkDirty(c0, c1 - 1);
+        }
+
+        public void ShakeAll()
+        {
+            foreach (Surface s in Surfaces) if (s.HasSnow) Release(s, 1f, 0f, -30f * s.Scale);
+        }
+
+        void CheckFullscreen()
+        {
+            foreach (Display d in Displays) d.Fullscreen = false;
+            if (!Settings.HideInFullscreen) return;
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero || OwnWindows.Contains(fg)) return;
+            WinInfo info;
+            string cls = infos.TryGetValue(fg, out info) ? info.Class : Native.ClassNameOf(fg);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return;
+            RECT r;
+            if (!Native.GetWindowRect(fg, out r)) return;
+            bool framedAndMaximized = (Native.GetWindowLong(fg, Native.GWL_STYLE) & Native.WS_CAPTION) == Native.WS_CAPTION
+                                      && Native.IsZoomed(fg);
+            if (framedAndMaximized) return;          // a normal maximised window (e.g. with an auto-hide taskbar)
+            foreach (Display d in Displays) if (r.Covers(d.Bounds)) d.Fullscreen = true;
+        }
+
+        float Wind(float y)
+        {
+            float s = BaseScale;
+            float amp = WindAmp[Settings.Wind] * (Settings.Density == 3 ? 1.5f : 1f) * s;
+            float t = (float)Time - y / (320f * s);              // gusts roll down the screen
+            float v = 0.55f * (float)Math.Sin(0.071f * t + windP1)
+                    + 0.30f * (float)Math.Sin(0.163f * t + windP2)
+                    + 0.15f * (float)Math.Sin(0.37f * t + windP3);
+            return amp * (0.3f * windDir + v);
+        }
+
+        void UpdateFlakes(float dt)
+        {
+            bool paused = Settings.Paused;
+            float accum = Accumulation[Settings.Density];
+            int active = 0;
+            for (int i = 0; i < Flakes.Length; i++)
+            {
+                Flake f = Flakes[i];
+                if (f.Resting)
+                {
+                    if (paused || R01() >= dt * 0.6f) continue;
+                    Spawn(ref f, false);
+                }
+                active++;
+                Display d = Displays[f.Home];
+                f.Phase += f.SwayFreq * dt;
+                float vx = Wind(f.Y) * (0.35f + 0.65f * f.Depth) + f.SwayAmp * f.SwayFreq * (float)Math.Cos(f.Phase);
+                float vy = f.Speed * (1f + 0.12f * (float)Math.Sin(f.Phase * 0.7f + f.Depth * 9f));
+                float nx = f.X + vx * dt, ny = f.Y + vy * dt;
+                float foot = f.R * 0.6f;
+                Surface hit = FindLanding(nx, f.Y + foot, ny + foot, null);
+                if (hit != null)
+                {
+                    hit.Deposit(nx, (float)Math.PI * f.R * f.R * accum, f.R, Time);
+                    if (paused) f.Resting = true; else Spawn(ref f, false);
+                }
+                else
+                {
+                    f.X = nx;
+                    f.Y = ny;
+                    if (f.Y - f.R > d.Bounds.Bottom)
+                    {
+                        if (paused) f.Resting = true; else Spawn(ref f, false);
+                    }
+                    else
+                    {
+                        float margin = 40f * d.Scale;
+                        if (f.X < d.Bounds.Left - margin) f.X += d.Bounds.Width + 2 * margin;
+                        else if (f.X > d.Bounds.Right + margin) f.X -= d.Bounds.Width + 2 * margin;
+                    }
+                }
+                Flakes[i] = f;
+            }
+            activeFlakes = active;
+        }
+
+        /// The first ledge a falling particle reaches between yPrev and yNew at column x, if any.
+        /// A ledge only counts where it can be seen, i.e. not hidden behind a window in front of it.
+        Surface FindLanding(float x, float yPrev, float yNew, Surface exclude)
+        {
+            int xi = (int)Math.Floor(x);
+            Surface best = null;
+            float bestTop = float.MaxValue;
+            for (int k = 0; k < Surfaces.Count; k++)
+            {
+                Surface s = Surfaces[k];
+                if (s == exclude || xi < s.Left || xi >= s.Right) continue;
+                int c = xi - s.Left;
+                float top = s.Top + s.BaseOff[c] - s.H[c];
+                if (yNew < top || yPrev > top + 1.5f || top >= bestTop) continue;
+                if (IsCovered(xi, (int)Math.Floor(top) - 1, s.Z)) continue;
+                best = s;
+                bestTop = top;
+            }
+            return best;
+        }
+
+        public bool IsCovered(int x, int y, int z)
+        {
+            for (int k = 0; k < Occluders.Count; k++)
+            {
+                Occluder o = Occluders[k];
+                if (o.Z >= z) break;
+                if (o.Rect.Contains(x, y)) return true;
+            }
+            return false;
+        }
+
+        /// The parts of rectangle r that are not hidden behind windows in front of z-order z.
+        public List<RECT> VisiblePieces(RECT r, int z)
+        {
+            pieces.Clear();
+            pieces.Add(r);
+            for (int k = 0; k < Occluders.Count; k++)
+            {
+                Occluder o = Occluders[k];
+                if (o.Z >= z) break;
+                if (!o.Rect.Intersects(r)) continue;
+                piecesTmp.Clear();
+                for (int p = 0; p < pieces.Count; p++) Subtract(pieces[p], o.Rect, piecesTmp);
+                List<RECT> t = pieces; pieces = piecesTmp; piecesTmp = t;
+                if (pieces.Count == 0) break;
+            }
+            return pieces;
+        }
+
+        static void Subtract(RECT p, RECT o, List<RECT> output)
+        {
+            if (!p.Intersects(o)) { output.Add(p); return; }
+            if (o.Top > p.Top) output.Add(new RECT(p.Left, p.Top, p.Right, o.Top));
+            if (o.Bottom < p.Bottom) output.Add(new RECT(p.Left, o.Bottom, p.Right, p.Bottom));
+            int t = Math.Max(p.Top, o.Top), b = Math.Min(p.Bottom, o.Bottom);
+            if (o.Left > p.Left) output.Add(new RECT(p.Left, t, o.Left, b));
+            if (o.Right < p.Right) output.Add(new RECT(o.Right, t, p.Right, b));
+        }
+
+        void UpdateClumps(float dt)
+        {
+            for (int i = Clumps.Count - 1; i >= 0; i--)
+            {
+                Clump c = Clumps[i];
+                c.VY = Math.Min(c.VY + 980f * c.Scale * dt, 520f * c.Scale);
+                c.VX *= 1f - Math.Min(1f, 1.4f * dt);
+                float nx = c.X + c.VX * dt, ny = c.Y + c.VY * dt;
+                Surface hit = c.VY > 0f ? FindLanding(nx, c.Y + c.R * 0.5f, ny + c.R * 0.5f, c.Source) : null;
+                bool remove;
+                if (hit != null)
+                {
+                    hit.Deposit(nx, (float)Math.PI * (c.R * c.R + c.R2 * c.R2) * 0.9f, c.R, Time);
+                    remove = true;
+                }
+                else
+                {
+                    c.X = nx;
+                    c.Y = ny;
+                    remove = c.Y - c.R > virtualBounds.Bottom || c.X < virtualBounds.Left - 50 || c.X > virtualBounds.Right + 50;
+                }
+                if (remove)
+                {
+                    int last = Clumps.Count - 1;
+                    Clumps[i] = Clumps[last];
+                    Clumps.RemoveAt(last);
+                }
+            }
+        }
+
+        void UpdatePiles(float dt)
+        {
+            bool forward = (Frame & 1) == 0;
+            float smooth = MathX.Clamp(0.2f * dt * 60f, 0f, 0.45f);
+            for (int k = 0; k < Surfaces.Count; k++)
+            {
+                Surface s = Surfaces[k];
+                if (s.ActiveUntil > Time)
+                {
+                    s.Smooth(smooth);
+                    s.Relax(forward);
+                }
+                if (s.Kind != SurfaceKind.Window) { s.SpillL = 0f; s.SpillR = 0f; continue; }
+                float lump = (float)Math.PI * (1.5f * s.Scale) * (1.5f * s.Scale);
+                if (s.SpillL > lump) { Spill(s, true, lump); s.SpillL -= lump; }
+                if (s.SpillR > lump) { Spill(s, false, lump); s.SpillR -= lump; }
+            }
+        }
+
+        /// A little snow slides off the end of a ledge.
+        void Spill(Surface s, bool left, float volume)
+        {
+            if (Clumps.Count >= MaxClumps) return;
+            var c = new Clump();
+            c.Scale = s.Scale;
+            c.R = (float)Math.Sqrt(volume / Math.PI);
+            c.Source = s;
+            int col = left ? 0 : s.W - 1;
+            c.X = left ? s.Left - c.R * 0.3f : s.Right + c.R * 0.3f;
+            c.Y = s.Top + s.BaseOff[col] - c.R;
+            c.VX = (left ? -1f : 1f) * (8f + 20f * R01()) * s.Scale;
+            c.VY = 0f;
+            Clumps.Add(c);
+        }
+
+        void UpdateSparkles(float dt)
+        {
+            for (int i = Sparkles.Count - 1; i >= 0; i--)
+            {
+                Sparkle sp = Sparkles[i];
+                sp.T += dt;
+                if (sp.T >= sp.Dur || sp.S.Dead || sp.Col >= sp.S.W || sp.S.H[sp.Col] < 1f)
+                {
+                    int last = Sparkles.Count - 1;
+                    Sparkles[i] = Sparkles[last];
+                    Sparkles.RemoveAt(last);
+                    continue;
+                }
+                Sparkles[i] = sp;
+            }
+            if (Sparkles.Count > 60) return;
+            for (int k = 0; k < Surfaces.Count; k++)
+            {
+                Surface s = Surfaces[k];
+                if (s.MaxH < 3f * s.Scale) continue;
+                float rate = 1.1f * s.W / (900f * s.Scale);       // twinkles per second
+                if (R01() >= rate * dt) continue;
+                for (int tries = 0; tries < 4; tries++)
+                {
+                    int col = rnd.Next(s.W);
+                    if (s.H[col] < 2.5f * s.Scale) continue;
+                    Sparkle sp;
+                    sp.S = s;
+                    sp.Col = col;
+                    sp.T = 0f;
+                    sp.Dur = 0.45f + 0.65f * R01();
+                    sp.Size = 0.55f + 0.45f * R01();
+                    Sparkles.Add(sp);
+                    break;
+                }
+            }
+        }
+    }
+}
