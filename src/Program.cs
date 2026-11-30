@@ -12,6 +12,7 @@ namespace Mundaiis
     {
         internal const string ExitEventName = @"Local\Mundaiis.Exit";
         internal const string WakeEventName = @"Local\Mundaiis.Wake";
+        internal const string ShovelEventName = @"Local\Mundaiis.Shovel";
 
         [STAThread]
         static int Main(string[] args)
@@ -23,12 +24,14 @@ namespace Mundaiis
                 return 0;
             }
             bool stop = cmd == "--exit" || cmd == "--stop" || cmd == "/exit" || cmd == "/stop";
+            bool shovel = cmd == "--shovel" || cmd == "/shovel";
             bool first;
             using (var mutex = new Mutex(true, @"Local\Mundaiis.Instance", out first))
             {
                 if (!first)
                 {
-                    Signal(stop ? ExitEventName : WakeEventName);   // talk to the copy that is already running
+                    // talk to the copy that is already running
+                    Signal(stop ? ExitEventName : (shovel ? ShovelEventName : WakeEventName));
                     return 0;
                 }
                 if (stop) return 0;
@@ -58,9 +61,10 @@ namespace Mundaiis
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly EventWaitHandle exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEventName);
         readonly EventWaitHandle wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.WakeEventName);
+        readonly EventWaitHandle shovelEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShovelEventName);
         NotifyIcon tray;
         ContextMenuStrip menu;
-        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, shovelerItem, fullscreenItem, captureItem, startupItem;
         ToolStripMenuItem[] densityItems, windItems;
         volatile bool rebuild = true;
         volatile bool locked;
@@ -112,6 +116,7 @@ namespace Mundaiis
             if (wakeEvent.WaitOne(0)) Wake();
             if (locked) { nextDue = now + 0.25; return; }      // nobody can see it: rest
             if (rebuild) Rebuild();
+            if (shovelEvent.WaitOne(0)) world.CallShoveler();
 
             world.Step(dt);
 
@@ -251,8 +256,13 @@ namespace Mundaiis
                 foreach (Overlay o in overlays) o.SetCaptureExcluded(settings.HideFromCapture);
                 Changed();
             });
+            shovelerItem = new ToolStripMenuItem("Snow shoveler clears the taskbar", null,
+                (s, e) => { settings.Shoveler = !settings.Shoveler; Changed(); });
             menu.Items.Add(windowsItem);
             menu.Items.Add(taskbarItem);
+            menu.Items.Add(shovelerItem);
+            menu.Items.Add(new ToolStripMenuItem("Call the snow shoveler now", null, (s, e) => world.CallShoveler()));
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(fullscreenItem);
             menu.Items.Add(captureItem);
             menu.Items.Add(new ToolStripMenuItem("Shake all the snow off", null, (s, e) => world.ShakeAll()));
@@ -290,6 +300,7 @@ namespace Mundaiis
             for (int i = 0; i < windItems.Length; i++) windItems[i].Checked = settings.Wind == i;
             windowsItem.Checked = settings.PileOnWindows;
             taskbarItem.Checked = settings.PileOnTaskbar;
+            shovelerItem.Checked = settings.Shoveler;
             fullscreenItem.Checked = settings.HideInFullscreen;
             captureItem.Checked = settings.HideFromCapture;
             startupItem.Checked = Settings.StartWithWindows;
@@ -360,6 +371,7 @@ namespace Mundaiis
             if (menu != null) menu.Dispose();
             exitEvent.Close();
             wakeEvent.Close();
+            shovelEvent.Close();
         }
     }
 }

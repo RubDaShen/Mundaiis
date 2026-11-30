@@ -23,6 +23,7 @@ namespace Mundaiis
         ID2D1HwndRenderTarget rt;
         ID2D1Bitmap atlasBitmap;
         IntPtr atlasPtr;
+        IntPtr figureBrush;                  // the shoveler: one flat colour, no shading
         bool visible = true, revealed;
         double retryAt;
 
@@ -137,6 +138,8 @@ namespace Mundaiis
             atlasBitmap = CreateBitmap(atlas.Pixels, atlas.Width, atlas.Height);
             if (atlasBitmap == null) { ReleaseDevice(); retryAt = now + 2.0; return false; }
             atlasPtr = Marshal.GetComInterfaceForObject(atlasBitmap, typeof(ID2D1Bitmap));
+            var color = new D2D_COLOR_F { R = 0x38 / 255f, G = 0xAF / 255f, B = 0xFF / 255f, A = 1f };   // #38AFFF
+            if (rt.CreateSolidColorBrush(ref color, IntPtr.Zero, out figureBrush) < 0) figureBrush = IntPtr.Zero;
             return true;
         }
 
@@ -145,6 +148,7 @@ namespace Mundaiis
             foreach (PileTexture t in textures.Values) FreeTexture(t);
             textures.Clear();
             if (atlasPtr != IntPtr.Zero) { Marshal.Release(atlasPtr); atlasPtr = IntPtr.Zero; }
+            if (figureBrush != IntPtr.Zero) { Marshal.Release(figureBrush); figureBrush = IntPtr.Zero; }
             D2D.Release(atlasBitmap);
             atlasBitmap = null;
             D2D.Release(rt);
@@ -257,7 +261,16 @@ namespace Mundaiis
                 rt.DrawBitmap(atlasPtr, ref d, e * e, D2D.INTERPOLATION_LINEAR, ref sparkSrc);
             }
 
-            // 3. clumps falling off ledges
+            // 3. shovelfuls flying off into the distance, then the shovelers themselves
+            for (int i = 0; i < w.Tossed.Count; i++)
+            {
+                Tossed p = w.Tossed[i];
+                float a = p.Age / p.Life;
+                Sprite(p.X, p.Y, p.R * (1f - 0.7f * a), 0.95f * (1f - a) * (1f - 0.3f * a), ox, oy, b);
+            }
+            for (int i = 0; i < w.Shovelers.Count; i++) DrawFigure(w.Shovelers[i].Figure, ox, oy, b);
+
+            // 4. clumps falling off ledges
             for (int i = 0; i < w.Clumps.Count; i++)
             {
                 Clump c = w.Clumps[i];
@@ -265,7 +278,7 @@ namespace Mundaiis
                 Sprite(c.X, c.Y, c.R, 0.97f, ox, oy, b);
             }
 
-            // 4. snowflakes, far to near
+            // 5. snowflakes, far to near
             Flake[] fl = w.Flakes;
             for (int i = 0; i < fl.Length; i++)
             {
@@ -299,6 +312,26 @@ namespace Mundaiis
             var d = new D2D_RECT_F(cx - half, cy - half, cx + half, cy + half);
             var src = new D2D_RECT_F(atlas.CellX[k], 1, atlas.CellX[k] + atlas.CellSize[k], 1 + atlas.CellSize[k]);
             rt.DrawBitmap(atlasPtr, ref d, alpha, D2D.INTERPOLATION_LINEAR, ref src);
+        }
+
+        /// A stick figure: lines with round ends (a dot at each end) and a ring for the head.
+        void DrawFigure(StickFigure f, float ox, float oy, RECT b)
+        {
+            if (figureBrush == IntPtr.Zero) return;
+            if (f.Right < b.Left || f.Left > b.Right || f.Bottom < b.Top || f.Top > b.Bottom) return;
+            float w = f.Stroke, cap = w * 0.5f;
+            for (int i = 0; i < f.Lines; i++)
+            {
+                float x0 = f.A[i].X - ox, y0 = f.A[i].Y - oy, x1 = f.B[i].X - ox, y1 = f.B[i].Y - oy;
+                rt.DrawLine(new D2D_POINT_2F(x0, y0), new D2D_POINT_2F(x1, y1), figureBrush, w, IntPtr.Zero);
+                var e0 = new D2D_ELLIPSE(x0, y0, cap);
+                var e1 = new D2D_ELLIPSE(x1, y1, cap);
+                rt.FillEllipse(ref e0, figureBrush);
+                rt.FillEllipse(ref e1, figureBrush);
+            }
+            var head = new D2D_ELLIPSE(f.Head.X - ox, f.Head.Y - oy, f.HeadRadius);
+            rt.DrawEllipse(ref head, figureBrush, w, IntPtr.Zero);
+            for (int i = 0; i < f.SnowCount; i++) Sprite(f.Snow[i].X, f.Snow[i].Y, f.SnowR[i], 1f, ox, oy, b);
         }
 
         void SweepTextures()

@@ -4,6 +4,10 @@ Snow falls across your Windows desktop. It piles up in soft drifts on the top ed
 windows and on the taskbar. Move a window quickly and the snow tumbles off; close or minimise it
 and its snow drops onto whatever is below.
 
+When the taskbar is buried, a little blue stick figure comes out with a shovel, clears it from one
+end to the other, tossing each shovelful over its shoulder, and walks off. Then the snow can pile
+up all over again.
+
 Works on Windows 10 and 11.
 
 ## Using it
@@ -17,11 +21,13 @@ Works on Windows 10 and 11.
   - Snowfall: Light, Moderate, Heavy, Blizzard
   - Wind: Calm, Breezy, Gusty
   - Snow piles up on windows / on the taskbar
+  - Snow shoveler clears the taskbar, or call the snow shoveler now
   - Hide during full-screen apps (on by default, for games and videos)
   - Hide from screenshots & screen sharing
   - Shake all the snow off
   - Start with Windows
 - **Stop:** tray icon → Exit, or run `Mundaiis.exe --exit`.
+- **Shovel now:** run `Mundaiis.exe --shovel` while it's running.
 
 The snow layer never takes clicks or focus: everything underneath works as usual.
 Settings are saved in `%APPDATA%\Mundaiis\settings.ini`.
@@ -37,6 +43,7 @@ typically uses well under 1% of the CPU.
 | `src/Program.cs` | Startup, tray menu, frame loop |
 | `src/World.cs` | Flakes, finding windows, landing, shaking snow off |
 | `src/Surface.cs` | One snow pile: drift shape, smoothing, drawing the pile |
+| `src/Shoveler.cs` | The snow shoveler: its skeleton, poses and shovelling |
 | `src/Overlay.cs` | The transparent click-through window and Direct2D drawing |
 | `src/Art.cs` | Snowflake sprites and the icon |
 | `src/Native.cs`, `src/Direct2D.cs` | Windows and Direct2D interop |

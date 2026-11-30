@@ -10,6 +10,7 @@ namespace Mundaiis
         public int Wind = 1;                 // 0 Calm, 1 Breezy, 2 Gusty
         public bool PileOnWindows = true;
         public bool PileOnTaskbar = true;
+        public bool Shoveler = true;
         public bool HideInFullscreen = true;
         public bool HideFromCapture = false;
         public bool Paused = false;
@@ -40,6 +41,7 @@ namespace Mundaiis
                         case "Wind": s.Wind = ParseInt(val, 1, 0, 2); break;
                         case "PileOnWindows": s.PileOnWindows = val == "1"; break;
                         case "PileOnTaskbar": s.PileOnTaskbar = val == "1"; break;
+                        case "Shoveler": s.Shoveler = val == "1"; break;
                         case "HideInFullscreen": s.HideInFullscreen = val == "1"; break;
                         case "HideFromCapture": s.HideFromCapture = val == "1"; break;
                         case "Paused": s.Paused = val == "1"; break;
@@ -62,6 +64,7 @@ namespace Mundaiis
                     "Wind=" + Wind,
                     "PileOnWindows=" + Flag(PileOnWindows),
                     "PileOnTaskbar=" + Flag(PileOnTaskbar),
+                    "Shoveler=" + Flag(Shoveler),
                     "HideInFullscreen=" + Flag(HideInFullscreen),
                     "HideFromCapture=" + Flag(HideFromCapture),
                     "Paused=" + Flag(Paused),

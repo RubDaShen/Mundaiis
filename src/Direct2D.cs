@@ -57,6 +57,21 @@ namespace Mundaiis
     [StructLayout(LayoutKind.Sequential)]
     internal struct D2D_COLOR_F { public float R, G, B, A; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct D2D_POINT_2F
+    {
+        public float X, Y;
+        public D2D_POINT_2F(float x, float y) { X = x; Y = y; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct D2D_ELLIPSE
+    {
+        public D2D_POINT_2F Point;
+        public float RadiusX, RadiusY;
+        public D2D_ELLIPSE(float x, float y, float radius) { Point = new D2D_POINT_2F(x, y); RadiusX = radius; RadiusY = radius; }
+    }
+
     [ComImport, Guid("06152247-6f50-465a-9245-118bfd3b6007"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface ID2D1Factory
     {
@@ -101,20 +116,20 @@ namespace Mundaiis
         void CreateBitmapFromWicBitmap();
         void CreateSharedBitmap();
         void CreateBitmapBrush();
-        void CreateSolidColorBrush();
+        [PreserveSig] int CreateSolidColorBrush([In] ref D2D_COLOR_F color, IntPtr brushProperties, out IntPtr brush);
         void CreateGradientStopCollection();
         void CreateLinearGradientBrush();
         void CreateRadialGradientBrush();
         void CreateCompatibleRenderTarget();
         void CreateLayer();
         void CreateMesh();
-        void DrawLine();
+        [PreserveSig] void DrawLine(D2D_POINT_2F point0, D2D_POINT_2F point1, IntPtr brush, float strokeWidth, IntPtr strokeStyle);
         void DrawRectangle();
         void FillRectangle();
         void DrawRoundedRectangle();
         void FillRoundedRectangle();
-        void DrawEllipse();
-        void FillEllipse();
+        [PreserveSig] void DrawEllipse([In] ref D2D_ELLIPSE ellipse, IntPtr brush, float strokeWidth, IntPtr strokeStyle);
+        [PreserveSig] void FillEllipse([In] ref D2D_ELLIPSE ellipse, IntPtr brush);
         void DrawGeometry();
         void FillGeometry();
         void FillMesh();

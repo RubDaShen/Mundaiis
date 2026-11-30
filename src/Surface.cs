@@ -30,6 +30,8 @@ namespace Mundaiis
         public float SpillL, SpillR;          // snow that slid off the ends, waiting to drop
         public float MaxH;
         public double ActiveUntil;
+        public int Barrier = -1;              // a shovel cut: no slumping between columns Barrier-1 and Barrier
+        public double FullSince = -1, ShovelDelay;
 
         readonly float capBase;
         readonly int edgeZone;
@@ -160,7 +162,9 @@ namespace Mundaiis
             {
                 float cur = H[i];
                 float next = H[i + 1];
-                float delta = k * (prev - 2f * cur + next);
+                float left = i == Barrier ? cur : prev;
+                float right = i + 1 == Barrier ? cur : next;
+                float delta = k * (left - 2f * cur + right);
                 prev = cur;
                 if (delta > -0.004f && delta < 0.004f) continue;
                 H[i] = cur + delta;
@@ -179,6 +183,7 @@ namespace Mundaiis
             for (int k = 0; k < n; k++)
             {
                 int i = forward ? k : n - 1 - k;
+                if (i + 1 == Barrier) continue;
                 float d = H[i] - H[i + 1];
                 if (d > maxSlope)
                 {
@@ -197,6 +202,32 @@ namespace Mundaiis
                 if (i + 1 > hi) hi = i + 1;
             }
             if (hi >= 0) MarkDirty(lo, hi);
+        }
+
+        /// How full the pile is, 0..1, compared with how high it can grow.
+        public float FillRatio()
+        {
+            double h = 0, c = 0;
+            for (int i = 0; i < W; i++) { h += H[i]; c += Cap[i]; }
+            return c > 0 ? (float)(h / c) : 0f;
+        }
+
+        public float TotalSnow()
+        {
+            double h = 0;
+            for (int i = 0; i < W; i++) h += H[i];
+            return (float)h;
+        }
+
+        /// Removes all the snow in one column and returns how much there was.
+        public float TakeAll(int i)
+        {
+            if (i < 0 || i >= W) return 0f;
+            float v = H[i];
+            if (v <= 0f) return 0f;
+            H[i] = 0f;
+            MarkDirty(i, i);
+            return v;
         }
 
         /// Redraws the columns that changed. Returns true if the strip changed.

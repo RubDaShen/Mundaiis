@@ -55,6 +55,8 @@ namespace Mundaiis
         public readonly List<Surface> Surfaces = new List<Surface>();         // back-most first
         public readonly List<Clump> Clumps = new List<Clump>();
         public readonly List<Sparkle> Sparkles = new List<Sparkle>();
+        public readonly List<Shoveler> Shovelers = new List<Shoveler>();
+        public readonly List<Tossed> Tossed = new List<Tossed>();
         public readonly HashSet<IntPtr> OwnWindows = new HashSet<IntPtr>();
         public Flake[] Flakes = new Flake[0];
         public double Time;
@@ -71,7 +73,7 @@ namespace Mundaiis
         readonly Random rnd = new Random();
         List<RECT> pieces = new List<RECT>(), piecesTmp = new List<RECT>();
         readonly float windP1, windP2, windP3, windDir;
-        double nextFullscreenCheck;
+        double nextFullscreenCheck, nextShovelCheck;
         int activeFlakes;
         RECT virtualBounds;
 
@@ -108,6 +110,8 @@ namespace Mundaiis
             Surfaces.Clear();
             Clumps.Clear();
             Sparkles.Clear();
+            Shovelers.Clear();
+            Tossed.Clear();
             Displays.Clear();
             Displays.AddRange(list);
             Flakes = new Flake[0];
@@ -187,9 +191,11 @@ namespace Mundaiis
             UpdateClumps(dt);
             UpdatePiles(dt);
             UpdateSparkles(dt);
+            UpdateShovelers(dt);
             for (int i = 0; i < Surfaces.Count; i++) Surfaces[i].RenderDirty();
 
-            Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0;
+            Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0
+                        || Shovelers.Count > 0 || Tossed.Count > 0;
             long sig = 17;
             foreach (Surface s in Surfaces)
             {
@@ -655,6 +661,85 @@ namespace Mundaiis
                     break;
                 }
             }
+        }
+
+        // ------------------------------------------------------------------ the snow shoveler
+
+        void UpdateShovelers(float dt)
+        {
+            for (int i = Shovelers.Count - 1; i >= 0; i--)
+            {
+                Shoveler sh = Shovelers[i];
+                sh.Update(dt, this);
+                if (!sh.Done) continue;
+                if (!sh.S.Dead) sh.S.Barrier = -1;
+                Shovelers.RemoveAt(i);
+            }
+
+            for (int i = Tossed.Count - 1; i >= 0; i--)
+            {
+                Tossed p = Tossed[i];
+                p.Age += dt;
+                p.VY += 300f * p.Scale * dt;     // light gravity: it sails off into the distance
+                p.VX *= 1f - Math.Min(1f, 0.8f * dt);
+                p.X += p.VX * dt;
+                p.Y += p.VY * dt;
+                if (p.Age < p.Life) continue;
+                int last = Tossed.Count - 1;
+                Tossed[i] = Tossed[last];
+                Tossed.RemoveAt(last);
+            }
+
+            if (Time < nextShovelCheck) return;
+            nextShovelCheck = Time + 0.5;
+            // When the snow on a taskbar (or a screen's bottom) is nearly as deep as it gets,
+            // the shoveler comes out a little later to clear it, and the snow can pile up again.
+            foreach (Surface s in Surfaces)
+            {
+                if (s.Kind == SurfaceKind.Window) continue;
+                if (!Settings.Shoveler || Settings.Paused || HasShoveler(s) || s.FillRatio() < 0.8f)
+                {
+                    s.FullSince = -1;
+                    continue;
+                }
+                if (s.FullSince < 0)
+                {
+                    s.FullSince = Time;
+                    s.ShovelDelay = 6.0 + rnd.NextDouble() * 14.0;
+                }
+                else if (Time - s.FullSince >= s.ShovelDelay)
+                {
+                    s.FullSince = -1;
+                    StartShoveler(s);
+                }
+            }
+        }
+
+        bool HasShoveler(Surface s)
+        {
+            foreach (Shoveler sh in Shovelers) if (sh.S == s) return true;
+            return false;
+        }
+
+        void StartShoveler(Surface s)
+        {
+            Shovelers.Add(new Shoveler(s, rnd.Next(2) == 0 ? 1 : -1, rnd));
+        }
+
+        /// Sends the shoveler out right away, to the taskbar with the most snow.
+        public bool CallShoveler()
+        {
+            Surface best = null;
+            float bestSnow = -1f;
+            foreach (Surface s in Surfaces)
+            {
+                if (s.Kind == SurfaceKind.Window || HasShoveler(s)) continue;
+                float snow = s.TotalSnow() + (s.Kind == SurfaceKind.Taskbar ? 1e6f : 0f);   // prefer taskbars
+                if (snow > bestSnow) { bestSnow = snow; best = s; }
+            }
+            if (best == null) return false;
+            StartShoveler(best);
+            return true;
         }
     }
 }
