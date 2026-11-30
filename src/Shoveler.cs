@@ -10,6 +10,7 @@ namespace Mundaiis
         public static V2 operator -(V2 a, V2 b) { return new V2(a.X - b.X, a.Y - b.Y); }
         public static V2 operator *(V2 a, float k) { return new V2(a.X * k, a.Y * k); }
         public float Length { get { return (float)Math.Sqrt(X * X + Y * Y); } }
+        public static float Dot(V2 a, V2 b) { return a.X * b.X + a.Y * b.Y; }
 
         /// A vector of the given length at the given angle (degrees: 0 = forward, 90 = up).
         public static V2 Polar(float degrees, float length)
@@ -43,46 +44,71 @@ namespace Mundaiis
 
     /// A blue stick figure that clears the snow off a taskbar. Every shovelful has six beats:
     ///   1. the arms swing back to take impulse,
-    ///   2. the shovel curves down and drives into the snow,
+    ///   2. the shovel swings down, under and drives into the snow,
     ///   3. it walks, pushing snow onto the blade,
     ///   4. a slow, heavy lift that sags a little under the weight and steadies,
     ///   5. a quick throw over the shoulder that slowly comes to rest,
     ///   6. the arms come down calmly, ready for the next one.
     /// At the far edge it shoulders the shovel and walks off.
+    ///
+    /// The shovel goes round like a wheel: forward along the ground, up at the front, back over the
+    /// top, down behind, then swung forward under the figure again. The arms follow the way a person
+    /// really handles a shovel: the hands slide along the shaft (choked up for the low swing, back at
+    /// the handle for the push), and each arm bends only the way a real elbow can.
     internal sealed class Shoveler
     {
         // Proportions, as fractions of the figure's height. Local space: x forward, y up,
-        // origin on the ground under the hips.
-        const float Torso = 0.30f, ShoulderAt = 0.27f, HeadR = 0.125f;
-        const float Thigh = 0.25f, Shin = 0.25f, UpperArm = 0.19f, Forearm = 0.19f;
-        const float Handle = 0.62f, LowerHand = 0.30f, Blade = 0.18f, BladeBack = 0.07f, BladeTilt = 32f, GripBar = 0.05f;
-        const float StrokeWidth = 0.05f;
+        // origin on the ground between the feet.
+        const float Torso = 0.30f, ShoulderAt = 0.27f, HeadR = 0.224f;
+        const float Thigh = 0.25f, Shin = 0.25f, UpperArm = 0.20f, Forearm = 0.20f;
+        const float Handle = 0.56f, Blade = 0.17f, BladeBack = 0.08f, BladeTilt = 35f, GripBar = 0.06f;
+        const float StrokeWidth = 0.075f;   // line thickness
         const float WalkCycle = 0.7f;       // ground covered by one full walk cycle (two steps)
-        const float PushSteps = 3f;         // steps taken while pushing each shovelful
+        const float PushSteps = 6f;         // steps taken while pushing each shovelful (whole numbers)
+        const float StepTime = 0.3f;        // seconds per step while pushing
         const float PushDistance = WalkCycle * PushSteps * 0.5f;
 
-        /// A pose: hip height, lean (degrees), where the top hand is (an angle and distance from the
-        /// shoulder, so the hands travel in arcs rather than straight lines) and the shovel's angle.
+        /// A pose. The body: where the hips are and how far the torso leans (degrees, forward).
+        /// The rear hand (the one nearer the handle's end): an angle and distance from the shoulder,
+        /// so it travels in arcs. The shovel: its angle (degrees), how far down the handle the rear
+        /// hand grips it (Grip) and how far apart the hands are (Spread).
         internal struct Key
         {
-            public float Hip, Lean, HandAngle, HandDist, Phi;
+            public float HipX, Hip, Lean, HandAngle, HandDist, Phi, Grip, Spread;
 
-            public Key(float hip, float lean, float handAngle, float handDist, float phi)
+            /// Builds a pose from where the rear hand should be, in the figure's own coordinates.
+            public static Key Pose(float hipX, float hip, float lean, float handX, float handY,
+                                   float phi, float grip, float spread)
             {
-                Hip = hip; Lean = lean; HandAngle = handAngle; HandDist = handDist; Phi = phi;
+                V2 d = new V2(handX, handY) - ShoulderOf(hipX, hip, lean);
+                Key k;
+                k.HipX = hipX; k.Hip = hip; k.Lean = lean;
+                k.HandAngle = (float)(Math.Atan2(d.Y, d.X) * 180.0 / Math.PI);
+                k.HandDist = d.Length;
+                k.Phi = phi; k.Grip = grip; k.Spread = spread;
+                return k;
             }
 
             public static Key Lerp(Key a, Key b, float t)
             {
-                return new Key(MathX.Lerp(a.Hip, b.Hip, t), MathX.Lerp(a.Lean, b.Lean, t),
-                               MathX.Lerp(a.HandAngle, b.HandAngle, t), MathX.Lerp(a.HandDist, b.HandDist, t),
-                               MathX.Lerp(a.Phi, b.Phi, t));
+                Key k;
+                k.HipX = MathX.Lerp(a.HipX, b.HipX, t);
+                k.Hip = MathX.Lerp(a.Hip, b.Hip, t);
+                k.Lean = MathX.Lerp(a.Lean, b.Lean, t);
+                k.HandAngle = MathX.Lerp(a.HandAngle, b.HandAngle, t);
+                k.HandDist = MathX.Lerp(a.HandDist, b.HandDist, t);
+                k.Phi = MathX.Lerp(a.Phi, b.Phi, t);
+                k.Grip = MathX.Lerp(a.Grip, b.Grip, t);
+                k.Spread = MathX.Lerp(a.Spread, b.Spread, t);
+                return k;
             }
 
             /// The same pose with the shovel turned a further number of degrees.
             public Key Turned(float degrees)
             {
-                return new Key(Hip, Lean, HandAngle, HandDist, Phi + degrees);
+                Key k = this;
+                k.Phi += degrees;
+                return k;
             }
         }
 
@@ -101,34 +127,36 @@ namespace Mundaiis
             }
         }
 
-        // The shovel goes round like a wheel: forward along the ground, up at the front, back over
-        // the top, down behind, then swung forward under the figure into the snow again.
-        //                                     hip   lean  hand angle  hand dist  shovel
-        static readonly Key Rest   = new Key(0.44f,  10f, -106.5f,  0.2356f, 200f);   // lowered, shovel behind
-        static readonly Key Windup = new Key(0.45f,   0f, -131.2f,  0.2126f, 180f);   // arms back, taking impulse
-        static readonly Key Swing  = new Key(0.43f,  14f,  -26.6f,  0.134f,  285f);   // swung down and under
-        static readonly Key Dig    = new Key(0.40f,  40f, -119.65f, 0.3024f, 328f);   // blade in the snow
-        static readonly Key Raised = new Key(0.46f,   4f,  -70f,    0.234f,  388f);   // heavy shovelful lifted
-        static readonly Key Sag    = new Key(0.43f,   9f,  -72.9f,  0.272f,  375f);   // sags under the weight
-        static readonly Key Steady = new Key(0.45f,   5f,  -73f,    0.24f,   382f);   // steadies before the throw
-        static readonly Key Thrown = new Key(0.45f, -10f,  -66.8f,  0.076f,  500f);   // over the shoulder
-        static readonly Key Carry  = new Key(0.44f,   4f,  -45f,    0.1414f, 140f);   // walking off
+        //                                     hips        lean   rear hand      shovel  grip   spread
+        static readonly Key Rest   = Key.Pose( 0.00f, 0.455f,  5f,  0.070f, 0.360f, 205f, 0.24f,  0.10f);  // arms lowered, shovel trailing
+        static readonly Key Windup = Key.Pose(-0.03f, 0.45f,  15f, -0.164f, 0.421f, 155f, 0.24f,  0.10f);  // arms swung back, taking impulse
+        static readonly Key Drag   = Key.Pose(-0.015f, 0.44f,  6f,  0.080f, 0.360f, 215f, 0.30f,  0.10f);  // arms coming through, blade trailing low
+        static readonly Key Swing  = Key.Pose( 0.00f, 0.43f,   4f,  0.300f, 0.500f, 285f, 0.17f,  0.10f);  // blade whipped through, skimming
+        static readonly Key Dig    = Key.Pose( 0.03f, 0.42f,  26f,  0.220f, 0.325f, 325f, 0.02f,  0.16f);  // blade in the snow
+        static readonly Key Raised = Key.Pose( 0.00f, 0.46f,   3f,  0.160f, 0.440f, 384f, 0.02f,  0.24f);  // heavy shovelful lifted
+        static readonly Key Sag    = Key.Pose( 0.00f, 0.43f,   8f,  0.170f, 0.410f, 368f, 0.02f,  0.22f);  // sags under the weight
+        static readonly Key Steady = Key.Pose( 0.00f, 0.455f,  4f,  0.160f, 0.435f, 376f, 0.02f,  0.22f);  // steadies before the throw
+        static readonly Key Heave  = Key.Pose( 0.00f, 0.475f,  0f,  0.260f, 0.460f, 438f, 0.02f,  0.22f);  // one hand down, one up: it flies
+        static readonly Key Thrown = Key.Pose(-0.02f, 0.465f, -6f,  0.100f, 0.440f, 545f, 0.10f,  0.10f);  // swung right over, pointing back
+        static readonly Key Carry  = Key.Pose( 0.00f, 0.44f,   4f,  0.200f, 0.490f, 150f, 0.02f,  0.04f);  // walking off, shovel over the shoulder
 
         /// One shovelful, beat by beat. The last step ends where the first begins.
         internal static readonly Step[] Steps =
         {
             new Step(Rest,   Windup, 0.30f, Ease.Sine),          // 1. arms go back to take impulse
-            new Step(Windup, Swing,  0.22f, Ease.In),            // 2. swing it down and under...
-            new Step(Swing,  Dig,    0.14f, Ease.Linear),        //    ...and drive it into the snow
-            new Step(Dig,    Dig,    0.90f, Ease.Linear),        // 3. walk, pushing snow onto the blade
+            new Step(Windup, Drag,   0.14f, Ease.In),            // 2. the arms swing down, the blade trailing...
+            new Step(Drag,   Swing,  0.10f, Ease.Linear),        //    ...it whips through under...
+            new Step(Swing,  Dig,    0.14f, Ease.Linear),        //    ...and drives into the snow
+            new Step(Dig,    Dig,    PushSteps * StepTime, Ease.Linear), // 3. walk, pushing snow onto the blade
             new Step(Dig,    Raised, 0.34f, Ease.Out),           // 4. slow, heavy lift...
             new Step(Raised, Sag,    0.13f, Ease.Smooth),        //    ...sags a little...
             new Step(Sag,    Steady, 0.13f, Ease.Smooth),        //    ...and steadies
-            new Step(Steady, Thrown, 0.55f, Ease.OutStrong),     // 5. quick throw that slowly comes to rest
-            new Step(Thrown, Rest.Turned(360f), 0.42f, Ease.Smooth), // 6. calmly lower it behind
+            new Step(Steady, Heave,  0.15f, Ease.In),            // 5. a quick heave: the snow flies off...
+            new Step(Heave,  Thrown, 0.50f, Ease.OutStrong),     //    ...the shovel swings over and slowly comes to rest
+            new Step(Thrown, Rest.Turned(360f), 0.42f, Ease.Smooth), // 6. calmly lower the arms
         };
-        internal const int PushStep = 3, ThrowStep = 7;
-        const float ReleaseAt = 0.33f;     // how far through the throw's swing the snow leaves the blade
+        internal const int PushStep = 4, ThrowStep = 8;
+        const float ReleaseAt = 0.75f;     // how far through the heave the snow leaves the blade
         internal static readonly float[] StepStart = new float[Steps.Length + 1];
         internal static readonly float CycleTime;
 
@@ -287,23 +315,17 @@ namespace Mundaiis
             carried = 0f;
         }
 
-        /// How far ahead of the hips the blade's leading edge is while pushing.
-        static float BladeFrontX()
+        static V2 ShoulderOf(float hipX, float hip, float lean)
         {
-            V2 shoulder = new V2(0f, Dig.Hip) + V2.Polar(90f - Dig.Lean, ShoulderAt);
-            V2 grip = shoulder + V2.Polar(Dig.HandAngle, Dig.HandDist);
-            return grip.X + V2.Polar(Dig.Phi, Handle).X + V2.Polar(Dig.Phi + BladeTilt, Blade).X;
+            return new V2(hipX, hip) + V2.Polar(90f - lean, ShoulderAt);
         }
 
-        /// The blade can't go through the ground: if it would, the hands lift the shovel just enough
-        /// for the blade to skim along the surface instead.
-        static V2 KeepBladeAboveGround(V2 grip, float phi)
+        /// How far ahead of the figure the blade's leading edge is while pushing.
+        static float BladeFrontX()
         {
-            V2 blade = grip + V2.Polar(phi, Handle);
-            V2 tip = blade + V2.Polar(phi + BladeTilt, Blade);
-            V2 back = blade + V2.Polar(phi + BladeTilt + 90f, BladeBack);
-            float low = Math.Min(blade.Y, Math.Min(tip.Y, back.Y));
-            return low < 0f ? new V2(grip.X, grip.Y - low) : grip;
+            V2 rear = ShoulderOf(Dig.HipX, Dig.Hip, Dig.Lean) + V2.Polar(Dig.HandAngle, Dig.HandDist);
+            V2 end = rear - V2.Polar(Dig.Phi, Dig.Grip);
+            return end.X + V2.Polar(Dig.Phi, Handle).X + V2.Polar(Dig.Phi + BladeTilt, Blade).X;
         }
 
         /// Where a foot is during the walk cycle: planted while the body passes over it, then a quick step.
@@ -317,18 +339,16 @@ namespace Mundaiis
             return new V2(-half + 2f * half * e, 0.07f * (float)Math.Sin(Math.PI * s));
         }
 
-        /// The middle joint (knee or elbow) of a two-bone limb reaching from a towards target.
-        static V2 Joint(V2 a, V2 target, float l1, float l2, bool kneeForward)
+        /// The middle joint of a two-bone limb reaching from a towards target. Real joints bend one
+        /// way only: an elbow lets the forearm fold forward (bend = +1), a knee lets the shin fold
+        /// back (bend = -1). Using that fixed direction means a joint can never flip between frames.
+        static V2 Joint(V2 a, V2 target, float l1, float l2, float bend)
         {
             V2 d = target - a;
             float dist = MathX.Clamp(d.Length, Math.Abs(l1 - l2) + 1e-4f, l1 + l2 - 1e-4f);
             float cosA = MathX.Clamp((l1 * l1 + dist * dist - l2 * l2) / (2f * l1 * dist), -1f, 1f);
-            float ang = (float)Math.Acos(cosA);
-            float baseAng = (float)Math.Atan2(d.Y, d.X);
-            V2 j1 = a + new V2((float)Math.Cos(baseAng + ang), (float)Math.Sin(baseAng + ang)) * l1;
-            V2 j2 = a + new V2((float)Math.Cos(baseAng - ang), (float)Math.Sin(baseAng - ang)) * l1;
-            if (kneeForward) return j1.X >= j2.X ? j1 : j2;
-            return j1.Y <= j2.Y ? j1 : j2;          // elbows hang down
+            double ang = Math.Atan2(d.Y, d.X) - bend * Math.Acos(cosA);
+            return a + new V2((float)Math.Cos(ang), (float)Math.Sin(ang)) * l1;
         }
 
         /// The end of a bone of length len from joint towards target (the target itself if reachable).
@@ -337,6 +357,25 @@ namespace Mundaiis
             V2 d = target - joint;
             float l = d.Length;
             return l < 1e-5f ? target : joint + d * (len / l);
+        }
+
+        /// How far the blade would sink below the ground with the handle's end here (0 if it clears).
+        static float BladeSink(V2 end, float phi)
+        {
+            V2 blade = end + V2.Polar(phi, Handle);
+            V2 tip = blade + V2.Polar(phi + BladeTilt, Blade);
+            V2 back = blade + V2.Polar(phi + BladeTilt + 90f, BladeBack);
+            return Math.Max(0f, -Math.Min(blade.Y, Math.Min(tip.Y, back.Y)));
+        }
+
+        /// The farthest along the shaft (from the rear hand) the other hand can hold and still reach.
+        static float FarthestHold(V2 shoulder, V2 rear, V2 along)
+        {
+            V2 d = rear - shoulder;
+            float r = 0.96f * (UpperArm + Forearm);      // never quite locked straight
+            float b = V2.Dot(d, along);
+            float disc = b * b - (V2.Dot(d, d) - r * r);
+            return disc <= 0f ? 0f : -b + (float)Math.Sqrt(disc);
         }
 
         V2 ToScreen(V2 v)
@@ -357,24 +396,33 @@ namespace Mundaiis
         {
             float hipY = k.Hip;
             if (walking) hipY -= 0.012f * (1f - (float)Math.Cos(walk * 4.0 * Math.PI)) * 0.5f;
-            var hip = new V2(0f, hipY);
+            var hip = new V2(k.HipX, hipY);
             V2 up = V2.Polar(90f - k.Lean, 1f);
             V2 neck = hip + up * Torso;
             V2 shoulder = hip + up * ShoulderAt;
             V2 head = hip + up * (Torso + HeadR);
             V2 footA = Foot(walk), footB = Foot(walk + 0.5f);
-            V2 kneeA = Joint(hip, footA, Thigh, Shin, true);
-            V2 kneeB = Joint(hip, footB, Thigh, Shin, true);
+            V2 kneeA = Joint(hip, footA, Thigh, Shin, -1f);
+            V2 kneeB = Joint(hip, footB, Thigh, Shin, -1f);
+
+            // the shovel, held by the rear hand; the blade can't go through the ground, so if it
+            // would, the hands lift it just enough for the blade to skim the surface
             float phi = k.Phi;
-            V2 grip = KeepBladeAboveGround(shoulder + V2.Polar(k.HandAngle, k.HandDist), phi);
             V2 along = V2.Polar(phi, 1f);
-            V2 lowHand = grip + along * (LowerHand * Handle);
-            V2 elbow1 = Joint(shoulder, grip, UpperArm, Forearm, false);
-            V2 elbow2 = Joint(shoulder, lowHand, UpperArm, Forearm, false);
-            V2 blade = grip + along * Handle;
+            V2 rear = shoulder + V2.Polar(k.HandAngle, k.HandDist);
+            V2 end = rear - along * k.Grip;
+            float sink = BladeSink(end, phi);
+            if (sink > 0f) { rear.Y += sink; end.Y += sink; }
+            V2 blade = end + along * Handle;
             V2 tip = blade + V2.Polar(phi + BladeTilt, Blade);
             V2 back = blade + V2.Polar(phi + BladeTilt + 90f, BladeBack);
             V2 bar = V2.Polar(phi + 90f, GripBar);
+
+            // the other hand holds the shaft further down, but never further than it can reach
+            float spread = Math.Max(0.02f, Math.Min(k.Spread, FarthestHold(shoulder, rear, along)));
+            V2 front = rear + along * spread;
+            V2 elbowR = Joint(shoulder, rear, UpperArm, Forearm, 1f);
+            V2 elbowF = Joint(shoulder, front, UpperArm, Forearm, 1f);
 
             StickFigure f = Figure;
             f.Stroke = StrokeWidth * Size;
@@ -382,9 +430,9 @@ namespace Mundaiis
             Line(hip, neck);
             Line(hip, kneeA); Line(kneeA, footA);
             Line(hip, kneeB); Line(kneeB, footB);
-            Line(shoulder, elbow1); Line(elbow1, Reach(elbow1, grip, Forearm));
-            Line(shoulder, elbow2); Line(elbow2, Reach(elbow2, lowHand, Forearm));
-            Line(grip, blade); Line(grip - bar, grip + bar);
+            Line(shoulder, elbowR); Line(elbowR, Reach(elbowR, rear, Forearm));
+            Line(shoulder, elbowF); Line(elbowF, Reach(elbowF, front, Forearm));
+            Line(end, blade); Line(end - bar, end + bar);
             Line(blade, tip); Line(blade, back);
             f.Head = ToScreen(head);
             f.HeadRadius = HeadR * Size - f.Stroke * 0.5f;
