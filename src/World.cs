@@ -47,10 +47,17 @@ namespace Mundaiis
     /// Everything that moves: the snowflakes, the windows they land on, the piles and what falls off them.
     internal sealed class World
     {
-        static readonly int[] FlakesPer1080p = { 140, 300, 560, 1000 };
-        static readonly float[] Accumulation = { 0.9f, 1.25f, 1.5f, 1.9f };   // snow a landed flake adds (times its area), by snowfall
-        const float PileRate = 0.5f;           // scales every flake's share: 0.5 is half the amounts above, 1 is all of them
-        static readonly float[] WindAmp = { 7f, 24f, 52f };
+        // ---- Snowflake tuning. One number per Snowfall setting, in the tray menu's order:
+        //                                         Light  Moderate  Heavy  Blizzard
+        static readonly int[]   FlakesPer1080p = { 200,   350,      550,   1000 };   // how many flakes are in the air (on a 1920x1080 screen)
+        static readonly float[] FlakeSize      = { 1f,    1f,       1f,    1f   };   // how big every flake is (1 = normal, 2 = twice as wide)
+        static readonly float[] BigChance      = { 0f,    0.0f,     0f,    0f   };   // share of flakes that come out big (0.1 = 1 in 10)
+        static readonly float[] BigSize        = { 1f,    1f,     1f,    1f   };   // how much bigger those big ones are
+        static readonly float[] FallSpeed      = { 1f,    1f,       1f,    1.3f };   // how fast flakes fall (1 = normal)
+        static readonly float[] WindBoost      = { 1f,    1f,       1f,    1.5f };   // how hard the wind pushes them, on top of the Wind setting
+        static readonly float[] Accumulation   = { 0.9f,  1.25f,    1.5f,  1.9f };   // how much snow a landed flake adds to a pile (per its area)
+        const float PileRate = 0.5f;                                                 // ...times this, on every setting (0.5 = half)
+        static readonly float[] WindAmp = { 7f, 24f, 52f };                          // wind strength for each Wind setting: Calm, Breezy, Gusty
         static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
         const int MaxClumps = 3500;
 
@@ -153,21 +160,21 @@ namespace Mundaiis
         }
 
         /// Sizes the flake population to the snowfall setting, keeping the flakes already in the air.
+        /// They are kept in order from far to near, so when there are too many, flakes are kept at even
+        /// steps along that order: the near, big ones thin out just as much as the far, small ones.
         public void ApplyDensity()
         {
             var list = new List<Flake>();
+            var mine = new List<Flake>();
             for (int di = 0; di < Displays.Count; di++)
             {
                 Display d = Displays[di];
                 double logicalArea = (double)d.Bounds.Width * d.Bounds.Height / (d.Scale * d.Scale);
                 int want = (int)(FlakesPer1080p[Settings.Density] * logicalArea / (1920.0 * 1080.0));
-                int have = 0;
-                for (int i = 0; i < Flakes.Length && have < want; i++)
-                {
-                    if (Flakes[i].Home != di) continue;
-                    list.Add(Flakes[i]);
-                    have++;
-                }
+                mine.Clear();
+                foreach (Flake old in Flakes) if (old.Home == di) mine.Add(old);
+                int have = Math.Min(want, mine.Count);
+                for (int k = 0; k < have; k++) list.Add(mine[(int)((2L * k + 1) * mine.Count / (2L * have))]);
                 for (; have < want; have++)
                 {
                     var f = new Flake();
@@ -186,10 +193,11 @@ namespace Mundaiis
         {
             Display d = Displays[f.Home];
             float s = d.Scale, depth = f.Depth;
-            float storm = Settings.Density == 3 ? 1.3f : 1f;
-            f.R = s * (0.7f + 2.5f * (float)Math.Pow(depth, 1.25)) * (0.88f + 0.24f * R01());
+            int level = Settings.Density;
+            float size = FlakeSize[level] * (R01() < BigChance[level] ? BigSize[level] : 1f);
+            f.R = s * (0.7f + 2.5f * (float)Math.Pow(depth, 1.25)) * (0.88f + 0.24f * R01()) * size;
             f.Alpha = 0.5f + 0.5f * depth;
-            f.Speed = s * (40f + 72f * depth) * (0.85f + 0.3f * R01()) * storm;
+            f.Speed = s * (40f + 72f * depth) * (0.85f + 0.3f * R01()) * FallSpeed[level];
             f.SwayAmp = s * (3f + 12f * depth) * (0.5f + 0.5f * R01());
             f.SwayFreq = 0.6f + 1.1f * R01();
             f.Phase = R01() * 6.283f;
@@ -543,7 +551,7 @@ namespace Mundaiis
         float Wind(float y)
         {
             float s = BaseScale;
-            float amp = WindAmp[Settings.Wind] * (Settings.Density == 3 ? 1.5f : 1f) * s;
+            float amp = WindAmp[Settings.Wind] * WindBoost[Settings.Density] * s;
             float t = (float)Time - y / (320f * s);              // gusts roll down the screen
             float v = 0.55f * (float)Math.Sin(0.071f * t + windP1)
                     + 0.30f * (float)Math.Sin(0.163f * t + windP2)

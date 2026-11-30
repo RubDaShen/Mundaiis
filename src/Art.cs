@@ -43,7 +43,7 @@ namespace Mundaiis
     /// One texture holding pre-drawn snowflakes at many sizes, plus a twinkle.
     internal sealed class SpriteAtlas
     {
-        public const int Buckets = 34;
+        public const int Buckets = 40;            // pre-drawn flakes from 0.5 up to about 20 pixels in radius
         const float R0 = 0.5f, Step = 1.1f;
         static readonly double LogStep = Math.Log(Step);
 
