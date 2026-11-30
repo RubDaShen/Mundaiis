@@ -4,9 +4,13 @@ Snow falls across your Windows desktop. It piles up in soft drifts on the top ed
 windows and on the taskbar. Move a window quickly and the snow tumbles off; close or minimise it
 and its snow drops onto whatever is below.
 
-When the taskbar is buried, a little blue stick figure comes out with a shovel, clears it from one
-end to the other, tossing each shovelful over its shoulder, and walks off. Then the snow can pile
-up all over again.
+The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
+bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
+with it.
+
+When the floor is buried, a little blue stick figure fades in with a "ta-da" (arms flung out,
+shovel held high), clears it from one end to the other, tossing each shovelful over its shoulder,
+then strikes the same pose and fades away. Then the snow can pile up all over again.
 
 Works on Windows 10 and 11.
 

@@ -9,6 +9,10 @@ namespace Mundaiis
         public float Scale = 1f;
         public int RefreshHz;
         public bool Fullscreen;
+        public Surface Floor;         // what catches the snow at the bottom: the top of the taskbar, or the screen's own edge
+        public RECT Bar;              // the taskbar standing along the bottom edge (showing, or hidden just below it)...
+        public int BarZ;
+        public double BarSeen = -10;  // ...and when it was last there
     }
 
     internal struct Occluder
@@ -65,7 +69,7 @@ namespace Mundaiis
         public long Signature;
 
         readonly Dictionary<IntPtr, Surface> windowSurfaces = new Dictionary<IntPtr, Surface>();
-        readonly List<Surface> grounds = new List<Surface>();
+        readonly List<Surface> floors = new List<Surface>();                  // one for each display, in the same order
         readonly Dictionary<IntPtr, WinInfo> infos = new Dictionary<IntPtr, WinInfo>();
         readonly List<IntPtr> enumList = new List<IntPtr>();
         readonly List<IntPtr> scratch = new List<IntPtr>();
@@ -104,9 +108,9 @@ namespace Mundaiis
         public void SetDisplays(List<Display> list)
         {
             foreach (Surface s in windowSurfaces.Values) s.Dead = true;
-            foreach (Surface s in grounds) s.Dead = true;
+            foreach (Surface s in floors) s.Dead = true;
             windowSurfaces.Clear();
-            grounds.Clear();
+            floors.Clear();
             Surfaces.Clear();
             Clumps.Clear();
             Sparkles.Clear();
@@ -122,11 +126,27 @@ namespace Mundaiis
                 RECT b = d.Bounds;
                 virtualBounds = new RECT(Math.Min(virtualBounds.Left, b.Left), Math.Min(virtualBounds.Top, b.Top),
                                          Math.Max(virtualBounds.Right, b.Right), Math.Max(virtualBounds.Bottom, b.Bottom));
+                // Every screen has a floor. It is the top of the taskbar while one stands there and the
+                // bottom edge of the screen otherwise; either way it is the same pile of snow.
                 var g = new Surface(IntPtr.Zero, SurfaceKind.Ground, b.Left, b.Bottom - 1, b.Right, d.Scale, rnd.Next());
-                g.Z = int.MaxValue;
-                grounds.Add(g);
+                g.Z = -1;             // in front of every window
+                floors.Add(g);
+                d.Floor = g;
             }
             ApplyDensity();
+        }
+
+        /// True if these are the screens we already have, so nothing needs to start over.
+        public bool SameDisplays(List<Display> list)
+        {
+            if (list.Count != Displays.Count) return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                Display a = Displays[i], b = list[i];
+                if (!a.Bounds.SameAs(b.Bounds) || a.Scale != b.Scale || a.RefreshHz != b.RefreshHz) return false;
+            }
+            for (int i = 0; i < list.Count; i++) Displays[i].Work = list[i].Work;
+            return true;
         }
 
         /// Sizes the flake population to the snowfall setting, keeping the flakes already in the air.
@@ -262,6 +282,12 @@ namespace Mundaiis
                 }
                 RECT r = info.Frame;
                 if (r.Width < 40 || r.Height < 24 || !OnAnyDisplay(r)) continue;
+                if (info.Taskbar)
+                {
+                    // a taskbar that has hidden itself hangs off the bottom of its screen: keep the part on it
+                    Display own = DisplayAt(r.Left + r.Width / 2, r.Top);
+                    if (own != null && r.Bottom > own.Bounds.Bottom) r.Bottom = own.Bounds.Bottom;
+                }
                 if (!info.Taskbar && (ex & Native.WS_EX_TOPMOST) != 0 && (ex & Native.WS_EX_LAYERED) != 0 && CoversADisplay(r))
                     continue;                                     // invisible full-screen overlays from other apps
                 Occluder o;
@@ -308,10 +334,12 @@ namespace Mundaiis
                 Display d = DisplayAt(o.Rect.Left + o.Rect.Width / 2, o.Rect.Top);
                 bool eligible = d != null && o.Rect.Top > d.Bounds.Top + (int)(4 * d.Scale);
                 if (o.Taskbar)
-                    eligible = eligible && Settings.PileOnTaskbar
-                               && Math.Min(o.Rect.Bottom, d.Bounds.Bottom) - o.Rect.Top >= (int)(8 * d.Scale);
-                else
-                    eligible = eligible && Settings.PileOnWindows && !o.Zoomed;
+                {
+                    // A taskbar along the bottom lifts that screen's floor (see below); it has no ledge of its own.
+                    if (eligible) { d.Bar = o.Rect; d.BarZ = o.Z; d.BarSeen = Time; }
+                    continue;
+                }
+                eligible = eligible && Settings.PileOnWindows && !o.Zoomed;
 
                 Surface s;
                 windowSurfaces.TryGetValue(o.Hwnd, out s);
@@ -322,8 +350,7 @@ namespace Mundaiis
                 }
                 if (s == null)
                 {
-                    s = new Surface(o.Hwnd, o.Taskbar ? SurfaceKind.Taskbar : SurfaceKind.Window,
-                                    o.Rect.Left, o.Rect.Top, o.Rect.Right, d.Scale, rnd.Next());
+                    s = new Surface(o.Hwnd, SurfaceKind.Window, o.Rect.Left, o.Rect.Top, o.Rect.Right, d.Scale, rnd.Next());
                     windowSurfaces[o.Hwnd] = s;
                 }
                 else if (o.Rect.Width != s.W) Resize(s, o.Rect);
@@ -343,9 +370,43 @@ namespace Mundaiis
             }
 
             Surfaces.Clear();
-            if (Settings.PileOnTaskbar) Surfaces.AddRange(grounds);
+            for (int i = 0; i < floors.Count; i++)
+            {
+                Surface g = floors[i];
+                Display d = Displays[i];
+                if (!Settings.PileOnTaskbar)
+                {
+                    if (!g.Idle) g.Clear();
+                    g.Idle = true;
+                    continue;
+                }
+                g.Idle = false;
+                if (d.BarSeen == Time)
+                {
+                    // A taskbar stands here: the floor is its top edge. One that is set to hide itself
+                    // drops below the screen, leaving a sliver showing, and the floor goes down with it
+                    // (snow, shoveler and all) and comes back up when it does.
+                    PlaceFloor(g, d.Bar.Left, d.Bar.Right, d.Bar.Top, d.BarZ);
+                }
+                else if (Time - d.BarSeen > 1.0)
+                {
+                    // No taskbar on this screen: the floor is the bottom edge itself. (Windows takes the
+                    // taskbar away for a moment when its settings change; hence the short wait.)
+                    PlaceFloor(g, d.Bounds.Left, d.Bounds.Right, d.Bounds.Bottom - 1, -1);
+                }
+                Surfaces.Add(g);
+            }
             foreach (Surface s in windowSurfaces.Values) Surfaces.Add(s);
             Surfaces.Sort(BackToFront);
+        }
+
+        /// Puts a screen's floor where it belongs now. Its snow comes along.
+        static void PlaceFloor(Surface g, int left, int right, int top, int z)
+        {
+            g.Top = top;
+            g.Z = z;
+            if (right - left != g.W) g.Layout(left, right, g.H, g.Left);
+            else { g.Left = left; g.Right = right; }
         }
 
         void Move(Surface s, RECT r, float dt)
@@ -484,7 +545,11 @@ namespace Mundaiis
                 {
                     f.X = nx;
                     f.Y = ny;
-                    if (f.Y - f.R > d.Bounds.Bottom)
+                    // off the bottom of the screen, or caught below the floor (a hidden taskbar has
+                    // just popped up over it): either way it is gone
+                    Surface floor = d.Floor;
+                    if (f.Y - f.R > d.Bounds.Bottom
+                        || (!floor.Idle && f.Y - f.R > floor.Top + 2f && nx >= floor.Left && nx < floor.Right))
                     {
                         if (paused) f.Resting = true; else Spawn(ref f, false);
                     }
@@ -692,7 +757,7 @@ namespace Mundaiis
 
             if (Time < nextShovelCheck) return;
             nextShovelCheck = Time + 0.5;
-            // When the snow on a taskbar (or a screen's bottom) is nearly as deep as it gets,
+            // When the snow on a screen's floor (its taskbar, or its bottom edge) is nearly as deep as it gets,
             // the shoveler comes out a little later to clear it, and the snow can pile up again.
             foreach (Surface s in Surfaces)
             {
@@ -726,7 +791,7 @@ namespace Mundaiis
             Shovelers.Add(new Shoveler(s, rnd.Next(2) == 0 ? 1 : -1, rnd));
         }
 
-        /// Sends the shoveler out right away, to the taskbar with the most snow.
+        /// Sends the shoveler out right away, to the floor with the most snow.
         public bool CallShoveler()
         {
             Surface best = null;
@@ -734,7 +799,7 @@ namespace Mundaiis
             foreach (Surface s in Surfaces)
             {
                 if (s.Kind == SurfaceKind.Window || HasShoveler(s)) continue;
-                float snow = s.TotalSnow() + (s.Kind == SurfaceKind.Taskbar ? 1e6f : 0f);   // prefer taskbars
+                float snow = s.TotalSnow();
                 if (snow > bestSnow) { bestSnow = snow; best = s; }
             }
             if (best == null) return false;

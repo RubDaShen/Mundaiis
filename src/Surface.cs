@@ -2,9 +2,10 @@ using System;
 
 namespace Mundaiis
 {
-    internal enum SurfaceKind { Window, Taskbar, Ground }
+    internal enum SurfaceKind { Window, Ground }
 
-    /// A ledge that collects snow: the top edge of a window, the taskbar, or the bottom of a screen.
+    /// A ledge that collects snow: the top edge of a window, or a screen's floor (the top of its
+    /// taskbar, or its bottom edge when there is no taskbar or the taskbar has hidden itself).
     /// Snow is a height per pixel column. It is drawn on the CPU into a small strip bitmap
     /// (only the columns that changed), and the GPU just blits that strip each frame.
     internal sealed class Surface
@@ -17,6 +18,7 @@ namespace Mundaiis
         public int Z;                         // z-order, 0 = front-most; screen bottoms are behind everything
         public int SeenFrame;
         public bool Dead;
+        public bool Idle;                     // a floor that is switched off (no snow on the taskbar wanted)
 
         public int W;                         // number of columns
         public readonly int CapPx, Pad, Drop, BH;   // strip layout: CapPx + Pad rows above the line, Drop below
@@ -217,6 +219,15 @@ namespace Mundaiis
             double h = 0;
             for (int i = 0; i < W; i++) h += H[i];
             return (float)h;
+        }
+
+        /// Empties the pile.
+        public void Clear()
+        {
+            Array.Clear(H, 0, W);
+            SpillL = 0f;
+            SpillR = 0f;
+            MarkDirty(0, W - 1);
         }
 
         /// Removes all the snow in one column and returns how much there was.

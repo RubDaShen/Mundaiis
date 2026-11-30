@@ -72,6 +72,23 @@ namespace Mundaiis
         public D2D_ELLIPSE(float x, float y, float radius) { Point = new D2D_POINT_2F(x, y); RadiusX = radius; RadiusY = radius; }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct D2D_MATRIX_3X2_F { public float M11, M12, M21, M22, Dx, Dy; }
+
+    /// What a layer does to everything drawn into it; here only Opacity is used, to fade a whole
+    /// figure evenly (drawn part by part, its overlapping lines would show through each other).
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct D2D_LAYER_PARAMETERS
+    {
+        public D2D_RECT_F ContentBounds;
+        public IntPtr GeometricMask;
+        public int MaskAntialiasMode;
+        public D2D_MATRIX_3X2_F MaskTransform;
+        public float Opacity;
+        public IntPtr OpacityBrush;
+        public int LayerOptions;
+    }
+
     [ComImport, Guid("06152247-6f50-465a-9245-118bfd3b6007"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface ID2D1Factory
     {
@@ -149,8 +166,8 @@ namespace Mundaiis
         void GetTextRenderingParams();
         void SetTags();
         void GetTags();
-        void PushLayer();
-        void PopLayer();
+        [PreserveSig] void PushLayer([In] ref D2D_LAYER_PARAMETERS layerParameters, IntPtr layer);
+        [PreserveSig] void PopLayer();
         void Flush();
         void SaveDrawingState();
         void RestoreDrawingState();

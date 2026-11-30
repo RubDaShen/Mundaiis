@@ -156,10 +156,14 @@ namespace Mundaiis
         void Rebuild()
         {
             rebuild = false;
+            List<Display> displays = EnumerateDisplays();
+            // Windows also announces changes that leave the screens as they were, such as the taskbar
+            // being set to hide itself (which only changes the work area). Nothing to rebuild then:
+            // the snow, the piles and the shoveler all carry on.
+            if (overlays.Count == displays.Count && world.SameDisplays(displays)) return;
             foreach (Overlay o in overlays) o.Dispose();
             overlays.Clear();
             world.OwnWindows.Clear();
-            List<Display> displays = EnumerateDisplays();
             world.SetDisplays(displays);
             refreshHz = 60;
             foreach (Display d in displays) { if (d.RefreshHz > 1) { refreshHz = d.RefreshHz; break; } }

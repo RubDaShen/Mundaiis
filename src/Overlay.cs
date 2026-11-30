@@ -319,6 +319,19 @@ namespace Mundaiis
         {
             if (figureBrush == IntPtr.Zero) return;
             if (f.Right < b.Left || f.Left > b.Right || f.Bottom < b.Top || f.Top > b.Bottom) return;
+            if (f.Opacity <= 0.004f) return;
+            // Fading: the whole figure is drawn into a layer and the layer is faded, so that its
+            // overlapping lines and joints don't show through each other.
+            bool fading = f.Opacity < 0.996f;
+            if (fading)
+            {
+                var layer = new D2D_LAYER_PARAMETERS();
+                layer.ContentBounds = new D2D_RECT_F(f.Left - ox, f.Top - oy, f.Right - ox, f.Bottom - oy);
+                layer.MaskTransform.M11 = 1f;
+                layer.MaskTransform.M22 = 1f;
+                layer.Opacity = f.Opacity;
+                rt.PushLayer(ref layer, IntPtr.Zero);
+            }
             float w = f.Stroke, cap = w * 0.5f;
             for (int i = 0; i < f.Lines; i++)
             {
@@ -332,6 +345,7 @@ namespace Mundaiis
             var head = new D2D_ELLIPSE(f.Head.X - ox, f.Head.Y - oy, f.HeadRadius);
             rt.DrawEllipse(ref head, figureBrush, w, IntPtr.Zero);
             for (int i = 0; i < f.SnowCount; i++) Sprite(f.Snow[i].X, f.Snow[i].Y, f.SnowR[i], 1f, ox, oy, b);
+            if (fading) rt.PopLayer();
         }
 
         void SweepTextures()
