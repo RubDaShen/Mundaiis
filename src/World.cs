@@ -28,6 +28,9 @@ namespace Mundaiis
         public float X, Y, R, Alpha, Speed, SwayAmp, SwayFreq, Phase, Depth;
         public int Home;          // display it falls on
         public bool Resting;      // finished falling while snowfall is paused
+        public float ShrinkTime;  // when the snowfall gets lighter, extra flakes shrink away over this many seconds (0: it stays)
+        public float Shrunk;      // ...how many of them have passed
+        public float FullR;       // ...and its size when it started
     }
 
     internal sealed class Clump
@@ -49,7 +52,7 @@ namespace Mundaiis
     {
         // ---- Snowflake tuning. One number per Snowfall setting, in the tray menu's order:
         //                                         Light  Moderate  Heavy  Blizzard
-        static readonly int[]   FlakesPer1080p = { 200,   350,      550,   1000 };   // how many flakes are in the air (on a 1920x1080 screen)
+        static readonly int[]   FlakesPer1080p = { 150,   250,      500,   1000 };   // how many flakes are in the air (on a 1920x1080 screen)
         static readonly float[] FlakeSize      = { 1f,    1f,       1f,    1f   };   // how big every flake is (1 = normal, 2 = twice as wide)
         static readonly float[] BigChance      = { 0f,    0.0f,     0f,    0f   };   // share of flakes that come out big (0.1 = 1 in 10)
         static readonly float[] BigSize        = { 1f,    1f,     1f,    1f   };   // how much bigger those big ones are
@@ -58,6 +61,7 @@ namespace Mundaiis
         static readonly float[] Accumulation   = { 0.9f,  1.25f,    1.5f,  1.9f };   // how much snow a landed flake adds to a pile (per its area)
         const float PileRate = 0.5f;                                                 // ...times this, on every setting (0.5 = half)
         static readonly float[] WindAmp = { 7f, 24f, 52f };                          // wind strength for each Wind setting: Calm, Breezy, Gusty
+        const float ShrinkMin = 1f, ShrinkMax = 2.5f;                                // lowering Snowfall: each extra flake shrinks away within this many seconds
         static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
         const int MaxClumps = 3500;
 
@@ -161,7 +165,8 @@ namespace Mundaiis
 
         /// Sizes the flake population to the snowfall setting, keeping the flakes already in the air.
         /// They are kept in order from far to near, so when there are too many, flakes are kept at even
-        /// steps along that order: the near, big ones thin out just as much as the far, small ones.
+        /// steps along that order: the near, big ones thin out just as much as the far, small ones. The
+        /// others don't vanish mid-air: each one shrinks away as it falls.
         public void ApplyDensity()
         {
             var list = new List<Flake>();
@@ -172,9 +177,20 @@ namespace Mundaiis
                 double logicalArea = (double)d.Bounds.Width * d.Bounds.Height / (d.Scale * d.Scale);
                 int want = (int)(FlakesPer1080p[Settings.Density] * logicalArea / (1920.0 * 1080.0));
                 mine.Clear();
-                foreach (Flake old in Flakes) if (old.Home == di) mine.Add(old);
-                int have = Math.Min(want, mine.Count);
-                for (int k = 0; k < have; k++) list.Add(mine[(int)((2L * k + 1) * mine.Count / (2L * have))]);
+                foreach (Flake old in Flakes)
+                {
+                    if (old.Home != di) continue;
+                    if (old.ShrinkTime > 0f) list.Add(old);       // already on its way out
+                    else mine.Add(old);
+                }
+                int have = Math.Min(want, mine.Count), next = 0;
+                for (int k = 0; k < have; k++)
+                {
+                    int keep = (int)((2L * k + 1) * mine.Count / (2L * have));
+                    while (next < keep) Retire(mine[next++], list);
+                    list.Add(mine[next++]);
+                }
+                while (next < mine.Count) Retire(mine[next++], list);
                 for (; have < want; have++)
                 {
                     var f = new Flake();
@@ -187,6 +203,17 @@ namespace Mundaiis
             }
             list.Sort((a, b) => a.Depth.CompareTo(b.Depth));    // far, small flakes are drawn first
             Flakes = list.ToArray();
+        }
+
+        /// A flake the lighter snowfall can do without. One in the air shrinks away as it falls, each in
+        /// its own time; one waiting out a pause is out of sight, so it can just go.
+        void Retire(Flake f, List<Flake> list)
+        {
+            if (f.Resting) return;
+            f.ShrinkTime = ShrinkMin + (ShrinkMax - ShrinkMin) * R01();
+            f.Shrunk = 0f;
+            f.FullR = f.R;
+            list.Add(f);
         }
 
         void Spawn(ref Flake f, bool spreadAbove)
@@ -563,7 +590,7 @@ namespace Mundaiis
         {
             bool paused = Settings.Paused;
             float accum = Accumulation[Settings.Density] * PileRate;
-            int active = 0;
+            int active = 0, gone = 0;
             for (int i = 0; i < Flakes.Length; i++)
             {
                 Flake f = Flakes[i];
@@ -571,6 +598,13 @@ namespace Mundaiis
                 {
                     if (paused || R01() >= dt * 0.6f) continue;
                     Spawn(ref f, false);
+                }
+                if (f.ShrinkTime > 0f)
+                {
+                    // one too many for the lighter snowfall: it dwindles to nothing as it falls
+                    f.Shrunk += dt;
+                    if (f.Shrunk >= f.ShrinkTime) { Flakes[i] = f; gone++; continue; }
+                    f.R = f.FullR * (1f - MathX.SmoothStep(0f, 1f, f.Shrunk / f.ShrinkTime));
                 }
                 active++;
                 Display d = Displays[f.Home];
@@ -583,7 +617,7 @@ namespace Mundaiis
                 if (hit != null)
                 {
                     hit.Deposit(nx, (float)Math.PI * f.R * f.R * accum, f.R, Time);
-                    if (paused) f.Resting = true; else Spawn(ref f, false);
+                    if (Recycle(ref f, paused)) gone++;
                 }
                 else
                 {
@@ -595,7 +629,7 @@ namespace Mundaiis
                     if (f.Y - f.R > d.Bounds.Bottom
                         || (!floor.Idle && f.Y - f.R > floor.Top + 2f && nx >= floor.Left && nx < floor.Right))
                     {
-                        if (paused) f.Resting = true; else Spawn(ref f, false);
+                        if (Recycle(ref f, paused)) gone++;
                     }
                     else
                     {
@@ -607,6 +641,28 @@ namespace Mundaiis
                 Flakes[i] = f;
             }
             activeFlakes = active;
+            if (gone > 0) RemoveGone();
+        }
+
+        /// A flake that landed or left the screen starts again from the top (or waits there while the
+        /// snowfall is paused), unless it was shrinking away: then it is gone. True if it is gone.
+        bool Recycle(ref Flake f, bool paused)
+        {
+            if (f.ShrinkTime > 0f) { f.Shrunk = f.ShrinkTime; return true; }
+            if (paused) f.Resting = true; else Spawn(ref f, false);
+            return false;
+        }
+
+        /// Takes out the flakes that have finished shrinking away, keeping the rest in far-to-near order.
+        void RemoveGone()
+        {
+            int n = 0;
+            for (int i = 0; i < Flakes.Length; i++)
+            {
+                if (Flakes[i].ShrinkTime > 0f && Flakes[i].Shrunk >= Flakes[i].ShrinkTime) continue;
+                Flakes[n++] = Flakes[i];
+            }
+            Array.Resize(ref Flakes, n);
         }
 
         /// The first ledge a falling particle reaches between yPrev and yNew at column x, if any.
