@@ -129,6 +129,7 @@ namespace Mundaiis
                           WM_DISPLAYCHANGE = 0x007E, WM_NCHITTEST = 0x0084, WM_DPICHANGED = 0x02E0;
         public const int HTTRANSPARENT = -1, MA_NOACTIVATE = 3, SPI_SETWORKAREA = 0x002F;
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
+        public const int SIMPLEREGION = 2, COMPLEXREGION = 3;
         public const uint PM_NOREMOVE = 0x0000, QS_ALLINPUT = 0x04FF, MWMO_INPUTAVAILABLE = 0x0004;
         public const uint WDA_NONE = 0x0, WDA_EXCLUDEFROMCAPTURE = 0x11;
         public const int ENUM_CURRENT_SETTINGS = -1;
@@ -149,6 +150,9 @@ namespace Mundaiis
         [DllImport("user32.dll")] public static extern bool ValidateRect(IntPtr hWnd, IntPtr rect);
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string windowName);
+        [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr hWnd, out RECT box);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);

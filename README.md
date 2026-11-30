@@ -1,8 +1,8 @@
 # Mundaiis
 
 Snow falls across your Windows desktop. It piles up in soft drifts on the top edges of your
-windows and on the taskbar. Move a window quickly and the snow tumbles off; close or minimise it
-and its snow drops onto whatever is below.
+windows, on the taskbar and on the Quick Settings panel (Win+A). Move a window quickly and the
+snow tumbles off; close or minimise it and its snow drops onto whatever is below.
 
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down

@@ -80,6 +80,8 @@ namespace Mundaiis
         double nextFullscreenCheck, nextShovelCheck;
         int activeFlakes;
         RECT virtualBounds;
+        IntPtr quickSettings;          // Windows 11's Quick Settings panel, once found
+        double quickSettingsSearch;    // when to look for it again while it isn't there
 
         sealed class WinInfo
         {
@@ -238,6 +240,8 @@ namespace Mundaiis
             Native.EnumWindows(enumProc, IntPtr.Zero);
             Occluders.Clear();
             int z = 0;
+            Occluder panel;
+            if (TrackQuickSettings(out panel)) { panel.Z = z++; Occluders.Add(panel); }    // in front of every window
             for (int k = 0; k < enumList.Count; k++)
             {
                 IntPtr h = enumList[k];
@@ -304,6 +308,37 @@ namespace Mundaiis
                 foreach (var kv in infos) if (Frame - kv.Value.Seen > 120) scratch.Add(kv.Key);
                 foreach (IntPtr h in scratch) infos.Remove(h);
             }
+        }
+
+        /// Windows 11's Quick Settings panel (Win+A, or the network and volume icons on the taskbar). It
+        /// floats above every window, this app's too, in a layer that EnumWindows leaves out, so it is
+        /// looked up by name. Its window reaches all the way up the screen; the panel you see is the
+        /// window's region, less the margin kept clear for its shadow.
+        bool TrackQuickSettings(out Occluder o)
+        {
+            o = new Occluder();
+            if (quickSettings == IntPtr.Zero || !Native.IsWindow(quickSettings))
+            {
+                quickSettings = IntPtr.Zero;
+                if (Time < quickSettingsSearch) return false;
+                quickSettingsSearch = Time + 2.0;
+                quickSettings = Native.FindWindow("ControlCenterWindow", null);
+                if (quickSettings == IntPtr.Zero) return false;
+            }
+            if (!Native.IsWindowVisible(quickSettings) || Native.IsCloaked(quickSettings)) return false;
+            RECT w, box;
+            if (!Native.GetWindowRect(quickSettings, out w)) return false;
+            int shape = Native.GetWindowRgnBox(quickSettings, out box);
+            if (shape != Native.SIMPLEREGION && shape != Native.COMPLEXREGION) return false;   // no telling where it is
+            Display d = DisplayAt(w.Left + (box.Left + box.Right) / 2, w.Top + box.Bottom - 1);
+            if (d == null) return false;
+            int side = (int)Math.Round(12 * d.Scale), above = (int)Math.Round(8 * d.Scale);
+            RECT r = new RECT(w.Left + box.Left + side, w.Top + box.Top + above,
+                              w.Left + box.Right - side, w.Top + box.Bottom - side);
+            if (r.Width < 40 || r.Height < 24) return false;
+            o.Hwnd = quickSettings;
+            o.Rect = r;
+            return true;
         }
 
         bool OnAnyDisplay(RECT r)
