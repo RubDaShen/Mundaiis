@@ -48,7 +48,8 @@ namespace Mundaiis
     internal sealed class World
     {
         static readonly int[] FlakesPer1080p = { 140, 300, 560, 1000 };
-        static readonly float[] Accumulation = { 0.9f, 1.25f, 1.5f, 1.9f };
+        static readonly float[] Accumulation = { 0.9f, 1.25f, 1.5f, 1.9f };   // snow a landed flake adds (times its area), by snowfall
+        const float PileRate = 0.5f;           // scales every flake's share: 0.5 is half the amounts above, 1 is all of them
         static readonly float[] WindAmp = { 7f, 24f, 52f };
         static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
         const int MaxClumps = 3500;
@@ -553,7 +554,7 @@ namespace Mundaiis
         void UpdateFlakes(float dt)
         {
             bool paused = Settings.Paused;
-            float accum = Accumulation[Settings.Density];
+            float accum = Accumulation[Settings.Density] * PileRate;
             int active = 0;
             for (int i = 0; i < Flakes.Length; i++)
             {
