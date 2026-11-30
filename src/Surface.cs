@@ -32,7 +32,9 @@ namespace Mundaiis
         public float SpillL, SpillR;          // snow that slid off the ends, waiting to drop
         public float MaxH;
         public double ActiveUntil;
-        public int Barrier = -1;              // a shovel cut: no slumping between columns Barrier-1 and Barrier
+        public const float MaxSlope = 0.75f;  // the steepest the snow lies before it slumps (rise per column)
+        public int Barrier = -1;              // a shovel cut, between columns Barrier-1 and Barrier: the snow there...
+        public float BarrierStep = float.PositiveInfinity;   // ...may stand this tall a step (any height while the shovel holds it)
         public double FullSince = -1, ShovelDelay;
 
         readonly float capBase;
@@ -180,12 +182,11 @@ namespace Mundaiis
         /// Lets steep bits slump sideways (one sweep per frame).
         public void Relax(bool forward)
         {
-            const float maxSlope = 0.75f;
             int lo = int.MaxValue, hi = -1, n = W - 1;
             for (int k = 0; k < n; k++)
             {
                 int i = forward ? k : n - 1 - k;
-                if (i + 1 == Barrier) continue;
+                float maxSlope = i + 1 == Barrier ? Math.Max(MaxSlope, BarrierStep) : MaxSlope;
                 float d = H[i] - H[i + 1];
                 if (d > maxSlope)
                 {

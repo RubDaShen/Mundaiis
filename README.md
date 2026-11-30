@@ -8,9 +8,10 @@ The taskbar is each screen's floor. If yours is set to hide itself, the snow set
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
 with it.
 
-When the floor is buried, a little blue stick figure fades in with a "ta-da" (arms flung out,
-shovel held high), clears it from one end to the other, tossing each shovelful over its shoulder,
-then strikes the same pose and fades away. Then the snow can pile up all over again.
+When the floor is buried, a little blue stick figure fades in up in the air (arms flung out,
+shovel held high), drops down and clears the floor from one end to the other, tossing each
+shovelful over its shoulder. When it is done it crouches, leaps, stretches out in mid-air and
+fades away. Then the snow can pile up all over again.
 
 Works on Windows 10 and 11.
 

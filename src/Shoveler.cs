@@ -48,9 +48,11 @@ namespace Mundaiis
 
     /// A blue stick figure that clears the snow off a taskbar, or off the bottom of a screen.
     ///
-    /// It arrives and leaves with a little "ta-da": arms flung up and out, legs apart, the shovel
-    /// held up in one hand. It fades in like that, swells a touch and folds down into its working
-    /// pose; to leave, it unfolds from whatever it was doing, swells, settles and fades away.
+    /// It leaves with a leap. From whatever it was doing it crouches, ready to jump, with its legs
+    /// opening a little; it jumps half its own height, arms flung up and out, legs apart, the shovel
+    /// held up in one hand; up there its arms and legs stretch out, cartoon style; it hangs in the
+    /// air for a moment and fades away. It arrives the same way, played backwards: it fades in up
+    /// in the air, drops into the crouch and straightens up to work.
     ///
     /// In between, every shovelful has six beats:
     ///   1. the arms swing back to take impulse,
@@ -78,18 +80,26 @@ namespace Mundaiis
         const float PushDistance = WalkCycle * PushSteps * 0.5f;   // ground covered by a usual shovelful
         const float ScoopHeight = 0.30f;    // the swinging blade picks snow up once its edge is this low...
         const float ScoopSpeed = 8f;        // ...and no faster than this (figure heights per second)
+        const float SlumpTime = 0.5f;       // seconds a cut face takes to give way once the shovel has left it
+        const float SlumpReach = 0.9f;      // how far back the next swing goes for snow that slid down (figure heights)
+        const float Thin = 0.6f;            // ...unless it is thinner than this (pixels)
 
-        // Arriving and leaving: the ta-da pose and its timing.
-        const float StarHip = 0.41f, StarFoot = 0.28f;                // hips a little lower, feet wide apart
+        // Leaving (and, backwards, arriving): the crouch, the jump, and the pose up in the air.
+        const float CrouchHip = 0.385f, CrouchLean = 10f, CrouchFoot = 0.205f; // hips down a little, feet a little wider, knees opening outwards
+        const float JumpHeight = 0.6f;                                // how high the feet get: half of its height, head to toe
+        const float StarDrop = 0.41f, StarFoot = 0.28f;               // in the air: the feet hang this far below the hips, wide apart
+        const float LegReach = 0.4965f;                               // a leg pushed out (almost) straight
         const float StarRearAngle = -210f, StarRearDist = 0.396f;     // one arm up and back (it swings down and behind to get there)
         const float StarFrontAngle = 30f, StarFrontDist = 0.3995f;    // the other up and forward
         const float StarPhi = 96f, StarGrip = 0.21f;                  // the shovel upright, its shaft passing through the raised hand
-        const float Hop = 0.05f;                                      // the feet leave the ground a little on the way
+        const float LimbStretch = 1.15f;                              // how much longer the arms and legs get up there
         const float EdgeInset = 0.75f;                                // how far in from the end of the floor it appears
-        const float PopScale = 1.15f;                                 // how much it swells
-        const float FadeTime = 1.0f;                                  // seconds to fade in, and to fade out
-        const float SwellTime = 0.22f, UnfoldTime = 0.42f;            // arriving: swell, then fold down to work
-        const float ExtendTime = 0.36f, SettleTime = 0.26f;           // leaving: fling out and swell, then settle
+        const float CrouchTime = 0.30f;                               // seconds to sink into the crouch
+        const float JumpTime = 0.34f;                                 // ...to reach the top of the jump
+        const float StretchTime = 0.40f;                              // ...for the limbs to stretch out
+        const float LeapTime = CrouchTime + JumpTime + StretchTime;
+        const float HangTime = 0.15f;                                 // ...it stays up in the air
+        const float FadeTime = 0.75f;                                  // ...to fade out (or in)
 
         /// A pose. The body: where the hips are and how far the torso leans (degrees, forward).
         /// The rear hand (the one nearer the handle's end): an angle and distance from the shoulder,
@@ -143,6 +153,7 @@ namespace Mundaiis
         {
             public float HipX, Hip, Lean, RearAngle, RearDist, FrontAngle, FrontDist, Phi, Grip;
             public V2 FootA, FootB;
+            public float KneeA, KneeB;      // which way each knee bends: -1 forward (walking), +1 back (so both open outwards)
 
             public static Stance Lerp(Stance a, Stance b, float t)
             {
@@ -158,12 +169,14 @@ namespace Mundaiis
                 s.Grip = MathX.Lerp(a.Grip, b.Grip, t);
                 s.FootA = a.FootA + (b.FootA - a.FootA) * t;
                 s.FootB = a.FootB + (b.FootB - a.FootB) * t;
+                s.KneeA = MathX.Lerp(a.KneeA, b.KneeA, t);
+                s.KneeB = MathX.Lerp(a.KneeB, b.KneeB, t);
                 return s;
             }
         }
 
         /// How a move speeds up and slows down.
-        internal enum Ease { Linear, Smooth, Sine, In, Out, OutStrong }
+        internal enum Ease { Linear, Smooth, Sine, In, Out, OutStrong, InOutExpo }
 
         internal struct Step
         {
@@ -215,9 +228,9 @@ namespace Mundaiis
             CycleTime = StepStart[Steps.Length];
         }
 
-        /// What it is doing: arriving (fade in, swell, fold down), working, or leaving
-        /// (fling out, settle, fade away).
-        enum Stage { FadeIn, Swell, Unfold, Work, Extend, Settle, FadeOut }
+        /// What it is doing: arriving (fading in up in the air, hanging there, coming down to
+        /// work), working, or leaving (leaping up, hanging there, fading away).
+        enum Stage { FadeIn, HangIn, Land, Work, Leap, Hang, FadeOut }
 
         public readonly Surface S;
         public readonly int Dir;                   // +1 works towards the right, -1 towards the left
@@ -228,12 +241,16 @@ namespace Mundaiis
         readonly Random rnd;
         Stage stage = Stage.FadeIn;
         float stageTime;
-        Stance from, star, last;                   // a blend runs from..star; last = the stance just drawn
-        float pop = 1f, popFrom = 1f;              // the figure's scale right now, and where a swell began
+        Stance ground, crouch, star;               // a leap goes ground (the working pose it starts from) -> crouch -> star
+        Stance last;                               // the stance just drawn
+        float groundSpread, lastSpread;            // how far apart the hands were on the shaft
+        float stretch = 1f;                        // how much longer than usual the arms and legs are right now
         float x, time, walk, walkBase, carried;
         float cycleFrom, cycleLength, stride = 1f; // this shovelful: where it began, how far it goes, step length
         bool tossed;
         int frontier;                              // next column of snow to clear
+        int faceAt;                                // where the blade last stood against the snow
+        float slumpTime = -1f, faceHeight;         // since the shovel left that face (-1: still there), and how tall it stood
         V2 tipAt, bladeAt;                         // the blade's edge (figure units) and middle (pixels from the floor)
 
         public Shoveler(Surface s, int dir, Random rnd)
@@ -246,11 +263,11 @@ namespace Mundaiis
             float inset = EdgeInset * Size;        // just inside the end it starts from
             x = dir > 0 ? s.Left + inset : s.Right - inset;
             frontier = dir > 0 ? 0 : s.W - 1;
-            Pose(Rest, false);                     // the pose it will fold down into...
-            from = last;
-            star = StarFor(ref from);              // ...and the one it arrives in
+            faceAt = frontier;
+            Pose(Rest, false);                     // the pose it will land in...
+            PlanLeap();
             Figure.Opacity = 0f;
-            Show(1f, 1f);
+            ShowLeap(LeapTime);                    // ...and where it appears: up in the air
         }
 
         float R01() { return (float)rnd.NextDouble(); }
@@ -258,27 +275,25 @@ namespace Mundaiis
         public void Update(float dt, World w)
         {
             if (Done) return;
-            if (stage < Stage.Extend && (S.Dead || S.Idle || !w.Settings.Shoveler)) Leave(w);
+            if (stage <= Stage.Work && (S.Dead || S.Idle || !w.Settings.Shoveler)) Leave(w);
+            S.ActiveUntil = Math.Max(S.ActiveUntil, w.Time + 2.0);    // the snow keeps settling while it is about
             stageTime += dt;
-            float s, e;
+            float s;
             switch (stage)
             {
                 case Stage.FadeIn:
                     s = MathX.Clamp01(stageTime / FadeTime);
                     Figure.Opacity = s;
-                    Show(1f, 1f);
-                    if (s >= 1f) Enter(Stage.Swell);
+                    ShowLeap(LeapTime);
+                    if (s >= 1f) Enter(Stage.HangIn);
                     break;
-                case Stage.Swell:
-                    s = MathX.Clamp01(stageTime / SwellTime);
-                    Show(1f, MathX.Lerp(1f, PopScale, Apply(Ease.Sine, s)));
-                    if (s >= 1f) Enter(Stage.Unfold);
+                case Stage.HangIn:
+                    ShowLeap(LeapTime);
+                    if (stageTime >= HangTime) Enter(Stage.Land);
                     break;
-                case Stage.Unfold:
-                    s = MathX.Clamp01(stageTime / UnfoldTime);
-                    e = Apply(Ease.Smooth, s);
-                    Show(1f - e, MathX.Lerp(PopScale, 1f, e));
-                    if (s >= 1f)
+                case Stage.Land:
+                    ShowLeap(LeapTime - stageTime);            // the leap, played backwards
+                    if (stageTime >= LeapTime)
                     {
                         Enter(Stage.Work);
                         PlanShovelful();
@@ -287,23 +302,22 @@ namespace Mundaiis
                 case Stage.Work:
                     Work(dt, w);
                     break;
-                case Stage.Extend:
-                    s = MathX.Clamp01(stageTime / ExtendTime);
-                    Show(Apply(Ease.Smooth, s), MathX.Lerp(popFrom, PopScale, Apply(Ease.Out, s)));
-                    if (s >= 1f) Enter(Stage.Settle);
+                case Stage.Leap:
+                    ShowLeap(stageTime);
+                    if (stageTime >= LeapTime) Enter(Stage.Hang);
                     break;
-                case Stage.Settle:
-                    s = MathX.Clamp01(stageTime / SettleTime);
-                    Show(1f, MathX.Lerp(PopScale, 1f, Apply(Ease.Smooth, s)));
-                    if (s >= 1f) Enter(Stage.FadeOut);
+                case Stage.Hang:
+                    ShowLeap(LeapTime);
+                    if (stageTime >= HangTime) Enter(Stage.FadeOut);
                     break;
                 default:
                     s = MathX.Clamp01(stageTime / FadeTime);
                     Figure.Opacity = 1f - s;
-                    Show(1f, 1f);
+                    ShowLeap(LeapTime);
                     if (s >= 1f) Done = true;
                     break;
             }
+            if (stage > Stage.Work) LetGo(dt);                 // leaving: nothing holds the cut face any more
         }
 
         void Enter(Stage next)
@@ -323,7 +337,6 @@ namespace Mundaiis
             float push = step < PushStep ? 0f : (step > PushStep ? 1f : eased);
             x = cycleFrom + Dir * cycleLength * push;
             walk = walkBase + PushSteps * 0.5f * push;     // the legs carry on from the last shovelful
-            pop = 1f;
             Pose(pose, step == PushStep);
             Clear(step, dt);
             if (!tossed && (step > ThrowStep || (step == ThrowStep && eased >= ReleaseAt)))
@@ -363,46 +376,109 @@ namespace Mundaiis
         /// Stops whatever it is doing and says goodbye, straight from the pose it is in.
         void Leave(World w)
         {
-            if (!S.Dead) S.Barrier = -1;
-            if (carried > 0f) Toss(w, new V2());           // whatever was on the blade goes flying
+            if (stage == Stage.Land) return;               // on its way down: it leaves once it has landed
             if (stage == Stage.FadeIn)
             {
                 stage = Stage.FadeOut;                     // barely here yet: just fade away again
                 stageTime = (1f - Figure.Opacity) * FadeTime;
                 return;
             }
-            from = last;
-            star = StarFor(ref from);
-            popFrom = pop;
-            Enter(Stage.Extend);
+            if (stage == Stage.HangIn)
+            {
+                Enter(Stage.FadeOut);                      // already up in the air
+                return;
+            }
+            if (carried > 0f) Toss(w, new V2());           // whatever was on the blade goes flying
+            PlanLeap();
+            Enter(Stage.Leap);
         }
 
-        /// The ta-da pose to blend to from stance a. The rear arm gets there by swinging down and
-        /// back, the front arm forward and up, and the shovel turns whichever way is shorter.
+        /// The ready-to-jump crouch below stance a: not a deep one, just the hips sinking a little
+        /// while the legs open, each knee going out on its own side. If the shovel is trailing behind
+        /// (as it is between shovelfuls), the arms swing it back the way they do to take impulse;
+        /// otherwise the arms and the shovel simply come down with the shoulders.
+        static Stance CrouchFor(Stance a)
+        {
+            Stance s = a;
+            s.Hip = CrouchHip;
+            s.Lean = CrouchLean;
+            float turn = a.Phi - 360f * (float)Math.Floor(a.Phi / 360f);
+            if (turn > 150f && turn < 260f)
+            {
+                s.RearAngle = Windup.HandAngle;
+                s.RearDist = Windup.HandDist;
+                s.Phi = a.Phi + (Windup.Phi - turn);
+                s.Grip = Windup.Grip;
+            }
+            bool aLeads = a.FootA.X >= a.FootB.X;          // each foot goes out on its own side
+            s.FootA = new V2(aLeads ? CrouchFoot : -CrouchFoot, 0f);
+            s.FootB = new V2(aLeads ? -CrouchFoot : CrouchFoot, 0f);
+            s.KneeA = aLeads ? -1f : 1f;
+            s.KneeB = aLeads ? 1f : -1f;
+            return s;
+        }
+
+        /// The pose at the top of the jump, reached from stance a. The rear arm gets there by swinging
+        /// down and back, the front arm forward and up, and the shovel turns whichever way is shorter.
         static Stance StarFor(ref Stance a)
         {
             if (a.RearAngle > 90f) a.RearAngle -= 360f;    // already up and back: carry on the same way round
             Stance s;
-            s.HipX = 0f; s.Hip = StarHip; s.Lean = 0f;
+            s.HipX = 0f; s.Hip = JumpHeight + StarDrop; s.Lean = 0f;
             s.RearAngle = StarRearAngle; s.RearDist = StarRearDist;
             s.FrontAngle = StarFrontAngle; s.FrontDist = StarFrontDist;
             s.Phi = StarPhi + 360f * (float)Math.Round((a.Phi - StarPhi) / 360f);
             s.Grip = StarGrip;
-            bool aLeads = a.FootA.X >= a.FootB.X;          // each foot goes out on its own side
-            s.FootA = new V2(aLeads ? StarFoot : -StarFoot, 0f);
-            s.FootB = new V2(aLeads ? -StarFoot : StarFoot, 0f);
+            bool aLeads = a.FootA.X >= a.FootB.X;
+            s.FootA = new V2(aLeads ? StarFoot : -StarFoot, JumpHeight);
+            s.FootB = new V2(aLeads ? -StarFoot : StarFoot, JumpHeight);
+            s.KneeA = a.KneeA;
+            s.KneeB = a.KneeB;
             return s;
         }
 
-        /// Draws the figure part of the way (u: 0 = working pose, 1 = ta-da) at the given scale.
-        void Show(float u, float scale)
+        /// Works out a leap from the pose just drawn: the crouch below it and the pose in the air above.
+        void PlanLeap()
         {
-            pop = scale;
-            Stance st = Stance.Lerp(from, star, u);
-            float lift = Hop * (float)Math.Sin(Math.PI * u);
-            st.FootA.Y += lift;
-            st.FootB.Y += lift;
+            ground = last;
+            groundSpread = lastSpread;
+            stretch = 1f;
+            Draw(CrouchFor(ground), groundSpread);         // tried out, to see where the hands end up
+            crouch = last;
+            star = StarFor(ref crouch);
+            ShowLeap(0f);                                  // and back to the pose it was in
+        }
+
+        /// Draws one moment of the leap, tau seconds in: from the working pose (0), down into the
+        /// crouch, up through the jump, to the stretched pose in the air (LeapTime).
+        void ShowLeap(float tau)
+        {
+            stretch = 1f;
+            if (tau < CrouchTime)
+            {
+                // 1. sink into the crouch, both hands still on the shovel
+                float e = Apply(Ease.Smooth, MathX.Clamp01(tau / CrouchTime));
+                Draw(Stance.Lerp(ground, crouch, e), groundSpread);
+                return;
+            }
+            // 2. jump: the body rises fast and slows towards the top (easeOutQuad), the limbs go out
+            //    on the way, and the feet stay planted until the legs have pushed out straight
+            float s = MathX.Clamp01((tau - CrouchTime) / JumpTime);
+            Stance st = Stance.Lerp(crouch, star, Apply(Ease.Smooth, s));
+            st.Hip = MathX.Lerp(crouch.Hip, star.Hip, Apply(Ease.Out, s));
+            st.FootA.Y = FootHeight(st, st.FootA);
+            st.FootB.Y = FootHeight(st, st.FootB);
+            // 3. up there, the arms and legs stretch out (easeInOutExpo)
+            float t = MathX.Clamp01((tau - CrouchTime - JumpTime) / StretchTime);
+            stretch = MathX.Lerp(1f, LimbStretch, Apply(Ease.InOutExpo, t));
             Draw(st, -1f);
+        }
+
+        /// How high a foot is with the hips where they are: on the ground until the leg is straight.
+        static float FootHeight(Stance st, V2 foot)
+        {
+            float dx = foot.X - st.HipX;
+            return Math.Max(0f, st.Hip - (float)Math.Sqrt(Math.Max(0.01f, LegReach * LegReach - dx * dx)));
         }
 
         /// The pose at a moment of the shovelful, which step that is, and how far through it (eased).
@@ -426,23 +502,35 @@ namespace Mundaiis
                 case Ease.In: return s * s;                                       // speeds up into the snow
                 case Ease.Out: return 1f - (1f - s) * (1f - s);                   // slows to a stop
                 case Ease.OutStrong: { float u = 1f - s; return 1f - u * u * u * u; }   // fast, then a long fade
+                case Ease.InOutExpo:                                              // barely moves, snaps, barely moves
+                    if (s <= 0f) return 0f;
+                    if (s >= 1f) return 1f;
+                    return s < 0.5f ? 0.5f * (float)Math.Pow(2.0, 20.0 * s - 10.0)
+                                    : 1f - 0.5f * (float)Math.Pow(2.0, 10.0 - 20.0 * s);
                 default: return s;
             }
         }
 
-        /// Scrapes up every column the blade has passed. The snow ahead keeps a clean cut face.
+        /// Scrapes up every column the blade passes. While the blade is against the snow, the snow
+        /// ahead stands as a clean cut face; once the shovel is away, that face gives way (LetGo).
         void Clear(int step, float dt)
         {
             float lead = BladeFrontX();
             int most = int.MaxValue;
-            if (step < PushStep)
+            bool down = step == PushStep;                  // is the blade down on the floor?
+            if (step < PushStep && tipAt.Y <= ScoopHeight)
             {
                 // swinging in: the blade scoops up what it passes once it is down in the snow
-                if (tipAt.Y > ScoopHeight) return;
+                down = true;
                 lead = Math.Min(lead, tipAt.X);
                 most = Math.Max(1, (int)(ScoopSpeed * Size * dt));
             }
             int target = (int)Math.Floor(x + Dir * lead * Size) - S.Left;
+            if (!down || (Dir > 0 ? target < frontier : target > frontier))
+            {
+                LetGo(dt);                                 // in the air, or not at the snow yet
+                return;
+            }
             if (Dir > 0)
             {
                 if (frontier > S.W) frontier = S.W;
@@ -460,6 +548,40 @@ namespace Mundaiis
                 for (int c = frontier; c > to; c--) carried += S.TakeAll(c);
                 if (to < frontier) frontier = to;
                 S.Barrier = frontier + 1;
+            }
+            S.BarrierStep = float.PositiveInfinity;        // the blade holds the face up
+            faceAt = frontier;
+            slumpTime = -1f;
+        }
+
+        /// With the shovel away from it, the face it cut gives way: it eases down into a slope, the
+        /// snow sliding back over the cleared floor. The next swing starts from wherever it got to.
+        void LetGo(float dt)
+        {
+            if (S.Barrier >= 0)
+            {
+                if (slumpTime < 0f)
+                {
+                    slumpTime = 0f;
+                    int col = Dir > 0 ? S.Barrier : S.Barrier - 1;     // the column standing at the cut
+                    faceHeight = col >= 0 && col < S.W ? S.H[col] : 0f;
+                }
+                slumpTime += dt;
+                if (slumpTime >= SlumpTime) S.Barrier = -1;
+                else S.BarrierStep = MathX.Lerp(faceHeight, Surface.MaxSlope, Apply(Ease.Smooth, slumpTime / SlumpTime));
+            }
+            int reach = (int)(SlumpReach * Size);
+            if (Dir > 0)
+            {
+                frontier = Math.Min(frontier, S.W);
+                int limit = Math.Max(0, faceAt - reach);
+                while (frontier > limit && S.H[frontier - 1] > Thin) frontier--;
+            }
+            else
+            {
+                frontier = Math.Min(frontier, S.W - 1);
+                int limit = Math.Min(S.W - 1, faceAt + reach);
+                while (frontier < limit && S.H[frontier + 1] > Thin) frontier++;
             }
         }
 
@@ -517,13 +639,18 @@ namespace Mundaiis
         /// The middle joint of a two-bone limb reaching from a towards target. Real joints bend one
         /// way only: an elbow lets the forearm fold forward (bend = +1), a knee lets the shin fold
         /// back (bend = -1). Using that fixed direction means a joint can never flip between frames.
+        /// (A bend between -1 and +1 slides the joint smoothly across from one side to the other;
+        /// the crouch uses that to open a knee outwards while the leg is still nearly straight.)
         static V2 Joint(V2 a, V2 target, float l1, float l2, float bend)
         {
             V2 d = target - a;
-            float dist = MathX.Clamp(d.Length, Math.Abs(l1 - l2) + 1e-4f, l1 + l2 - 1e-4f);
+            float length = d.Length;
+            if (length < 1e-5f) return a + new V2(l1, 0f);
+            float dist = MathX.Clamp(length, Math.Abs(l1 - l2) + 1e-4f, l1 + l2 - 1e-4f);
             float cosA = MathX.Clamp((l1 * l1 + dist * dist - l2 * l2) / (2f * l1 * dist), -1f, 1f);
-            double ang = Math.Atan2(d.Y, d.X) - bend * Math.Acos(cosA);
-            return a + new V2((float)Math.Cos(ang), (float)Math.Sin(ang)) * l1;
+            float sinA = (float)Math.Sqrt(1f - cosA * cosA);
+            V2 along = d * (1f / length), side = new V2(-along.Y, along.X);
+            return a + along * (l1 * cosA) - side * (l1 * sinA * bend);
         }
 
         /// The end of a bone of length len from joint towards target (the target itself if reachable).
@@ -555,8 +682,7 @@ namespace Mundaiis
 
         V2 ToScreen(V2 v)
         {
-            float k = Size * pop;                        // it swells about the spot it stands on
-            return new V2(x + Dir * v.X * k, S.Top - v.Y * k - StrokeWidth * k * 0.5f);
+            return new V2(x + Dir * v.X * Size, S.Top - v.Y * Size - StrokeWidth * Size * 0.5f);
         }
 
         void Line(V2 a, V2 b)
@@ -584,6 +710,8 @@ namespace Mundaiis
             st.Grip = k.Grip;
             st.FootA = Foot(walk);
             st.FootB = Foot(walk + 0.5f);
+            st.KneeA = -1f;
+            st.KneeB = -1f;
             Draw(st, k.Spread);
         }
 
@@ -596,15 +724,16 @@ namespace Mundaiis
             V2 neck = hip + up * Torso;
             V2 shoulder = hip + up * ShoulderAt;
             V2 head = hip + up * (Torso + HeadR);
-            V2 footA = st.FootA, footB = st.FootB;
-            V2 kneeA = Joint(hip, footA, Thigh, Shin, -1f);
-            V2 kneeB = Joint(hip, footB, Thigh, Shin, -1f);
+            // (stretch: up in the air its arms and legs get longer, bones and reach alike)
+            V2 footA = hip + (st.FootA - hip) * stretch, footB = hip + (st.FootB - hip) * stretch;
+            V2 kneeA = Joint(hip, footA, Thigh * stretch, Shin * stretch, st.KneeA);
+            V2 kneeB = Joint(hip, footB, Thigh * stretch, Shin * stretch, st.KneeB);
 
             // the shovel, held by the rear hand; the blade can't go through the ground, so if it
             // would, the hand lifts it just enough for the blade to skim the surface
             float phi = st.Phi;
             V2 along = V2.Polar(phi, 1f);
-            V2 rear = shoulder + V2.Polar(st.RearAngle, st.RearDist);
+            V2 rear = shoulder + V2.Polar(st.RearAngle, st.RearDist * stretch);
             V2 end = rear - along * st.Grip;
             float sink = BladeSink(end, phi);
             if (sink > 0f) { rear.Y += sink; end.Y += sink; }
@@ -614,29 +743,31 @@ namespace Mundaiis
             V2 bar = V2.Polar(phi + 90f, GripBar);
 
             // the other hand: on the shaft further down (but never further than it can reach), or free
+            if (spread >= 0f) lastSpread = Math.Max(0.02f, Math.Min(spread, FarthestHold(shoulder, rear, along)));
             V2 front = spread >= 0f
-                ? rear + along * Math.Max(0.02f, Math.Min(spread, FarthestHold(shoulder, rear, along)))
-                : shoulder + V2.Polar(st.FrontAngle, st.FrontDist);
-            V2 elbowR = Joint(shoulder, rear, UpperArm, Forearm, 1f);
-            V2 elbowF = Joint(shoulder, front, UpperArm, Forearm, 1f);
+                ? rear + along * lastSpread
+                : shoulder + V2.Polar(st.FrontAngle, st.FrontDist * stretch);
+            float upper = UpperArm * stretch, fore = Forearm * stretch;
+            V2 elbowR = Joint(shoulder, rear, upper, fore, 1f);
+            V2 elbowF = Joint(shoulder, front, upper, fore, 1f);
 
             StickFigure f = Figure;
-            f.Stroke = StrokeWidth * Size * pop;
+            f.Stroke = StrokeWidth * Size;
             f.Lines = 0;
             Line(hip, neck);
             Line(hip, kneeA); Line(kneeA, footA);
             Line(hip, kneeB); Line(kneeB, footB);
-            Line(shoulder, elbowR); Line(elbowR, Reach(elbowR, rear, Forearm));
-            Line(shoulder, elbowF); Line(elbowF, Reach(elbowF, front, Forearm));
+            Line(shoulder, elbowR); Line(elbowR, Reach(elbowR, rear, fore));
+            Line(shoulder, elbowF); Line(elbowF, Reach(elbowF, front, fore));
             Line(end, blade); Line(end - bar, end + bar);
             Line(blade, tip); Line(blade, back);
             f.Head = ToScreen(head);
-            f.HeadRadius = HeadR * Size * pop - f.Stroke * 0.5f;
+            f.HeadRadius = HeadR * Size - f.Stroke * 0.5f;
             f.BladeFront = ToScreen(tip).X;
             f.BladeCenter = ToScreen(blade + (tip - blade) * 0.5f);
             f.Left = x - 1.8f * Size;
             f.Right = x + 1.8f * Size;
-            f.Top = S.Top - 2.1f * Size;
+            f.Top = S.Top - 2.4f * Size;
             f.Bottom = S.Top + 0.3f * Size;
 
             // the snow heaped on the blade
@@ -664,7 +795,7 @@ namespace Mundaiis
             last.FrontDist = toFront.Length;
             tipAt = tip;
             V2 mid = blade + (tip - blade) * 0.5f;
-            bladeAt = new V2(x + Dir * mid.X * Size * pop, -mid.Y * Size * pop);
+            bladeAt = new V2(x + Dir * mid.X * Size, -mid.Y * Size);
         }
     }
 }
