@@ -20,6 +20,7 @@ namespace Mundaiis
             public int Left, Top, W, H;        // the map's place and size, in picture pixels from the hot spot
             public float MidX, MidY;           // the middle of the outline, from the hot spot
             public float[] Dist;               // for each spot of the map, how far it is from the outline
+            public float[] EdgeU, EdgeV;       // the outline itself: the middle of each pixel along its edge, from the hot spot
         }
 
         readonly Dictionary<IntPtr, Shape> shapes = new Dictionary<IntPtr, Shape>();
@@ -112,6 +113,42 @@ namespace Mundaiis
             return false;
         }
 
+        /// Whether (x, y) comes within `reach` of anywhere the outline passed during its latest move.
+        public bool Near(float x, float y, float reach)
+        {
+            return Active && x >= boxL - reach && x < boxR + reach && y >= boxT - reach && y < boxB + reach;
+        }
+
+        /// Whether anywhere the outline passed during its latest move overlaps the box from (l, t) to (r, b).
+        public bool Over(float l, float t, float r, float b)
+        {
+            return Active && l < boxR && r > boxL && t < boxB && b > boxT;
+        }
+
+        /// How many even steps to go over its latest move in, so that none is longer than `most` pixels.
+        public int StepsOf(float most)
+        {
+            float dx = x1 - x0, dy = y1 - y0;
+            return Math.Min(48, Math.Max(1, (int)Math.Ceiling(Math.Sqrt(dx * dx + dy * dy) / Math.Max(most, 0.5f))));
+        }
+
+        /// How far its hot spot moved across since the frame before (screen pixels).
+        public float MoveX { get { return x1 - x0; } }
+
+        /// The outline, spot by spot (screen pixels: the middle of each pixel along its edge, which reach half
+        /// a pixel further, PixelHalf): as it is now...
+        public int OutlineCount { get { return Active ? shape.EdgeU.Length : 0; } }
+        public float OutlineX(int i) { return x1 + shape.EdgeU[i] * k; }
+        public float OutlineY(int i) { return y1 + shape.EdgeV[i] * k; }
+        public float PixelHalf { get { return 0.5f * k; } }
+
+        /// ...and at moment t of its latest move (0 at its start, 1 now).
+        public void OutlineAt(int i, float t, out float x, out float y)
+        {
+            x = x0 + (x1 - x0) * t + shape.EdgeU[i] * k;
+            y = y0 + (y1 - y0) * t + shape.EdgeV[i] * k;
+        }
+
         /// Which way the outline faces next to map spot (cu, cv): the way the distances from it grow. Deep
         /// inside the outline they don't; there it faces the way it is moving.
         void Facing(Shape s, int cu, int cv)
@@ -201,6 +238,21 @@ namespace Mundaiis
                     d[i] = v;
                 }
             s.Dist = d;
+            // the pixels along the outline's edge: showing, with a hidden one (or the picture's border) beside them
+            var eu = new List<float>();
+            var ev = new List<float>();
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (!vis[y * w + x]) continue;
+                    bool edge = x == 0 || y == 0 || x == w - 1 || y == h - 1
+                             || !vis[y * w + x - 1] || !vis[y * w + x + 1] || !vis[(y - 1) * w + x] || !vis[(y + 1) * w + x];
+                    if (!edge) continue;
+                    eu.Add(x + 0.5f - hotX);
+                    ev.Add(y + 0.5f - hotY);
+                }
+            s.EdgeU = eu.ToArray();
+            s.EdgeV = ev.ToArray();
             return s;
         }
 

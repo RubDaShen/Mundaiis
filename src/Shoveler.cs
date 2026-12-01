@@ -83,6 +83,7 @@ namespace Mundaiis
         const float SlumpTime = 0.5f;       // seconds a cut face takes to give way once the shovel has left it
         const float SlumpReach = 0.9f;      // how far back the next swing goes for snow that slid down (figure heights)
         const float Thin = 0.6f;            // ...unless it is thinner than this (pixels)
+        const float MostWait = 15f;         // seconds it waits by a snowball in its way before it gives up and leaves
 
         // Leaving (and, backwards, arriving): the crouch, the jump, and the pose up in the air.
         const float CrouchHip = 0.385f, CrouchLean = 10f, CrouchFoot = 0.205f; // hips down a little, feet a little wider, knees opening outwards
@@ -252,6 +253,9 @@ namespace Mundaiis
         int faceAt;                                // where the blade last stood against the snow
         float slumpTime = -1f, faceHeight;         // since the shovel left that face (-1: still there), and how tall it stood
         V2 tipAt, bladeAt;                         // the blade's edge (figure units) and middle (pixels from the floor)
+        bool blocked;                              // a snowball stands in the way (it can't shovel one up)...
+        bool waiting;                              // ...so it waits for it to slump into snow it can shovel
+        float waited;
 
         public Shoveler(Surface s, int dir, Random rnd)
         {
@@ -296,7 +300,7 @@ namespace Mundaiis
                     if (stageTime >= LeapTime)
                     {
                         Enter(Stage.Work);
-                        PlanShovelful();
+                        if (!PlanShovelful(w) && blocked) { waiting = true; waited = 0f; }
                     }
                     break;
                 case Stage.Work:
@@ -329,6 +333,7 @@ namespace Mundaiis
         /// One frame of shovelling.
         void Work(float dt, World w)
         {
+            if (waiting) { Wait(dt, w); return; }
             V2 bladeBefore = bladeAt;
             time += dt;
             int step;
@@ -336,6 +341,8 @@ namespace Mundaiis
             Key pose = PoseAt(time, out step, out eased);
             float push = step < PushStep ? 0f : (step > PushStep ? 1f : eased);
             x = cycleFrom + Dir * cycleLength * push;
+            float stop = BallStop(w);
+            if (!float.IsNaN(stop) && Dir * (x - stop) > 0f) x = stop;     // a snowball rolled into its way: no further
             walk = walkBase + PushSteps * 0.5f * push;     // the legs carry on from the last shovelful
             Pose(pose, step == PushStep);
             Clear(step, dt);
@@ -350,16 +357,54 @@ namespace Mundaiis
                 walkBase += PushSteps * 0.5f;
                 walk = walkBase;
                 tossed = false;
-                if (!PlanShovelful()) Leave(w);            // the far end is clear: time to go
+                if (!PlanShovelful(w))
+                {
+                    if (blocked) { waiting = true; waited = 0f; }     // a snowball in the way: wait for it to fall apart
+                    else Leave(w);                                    // the far end is clear: time to go
+                }
             }
         }
 
+        /// Stands by a snowball it can't shovel (breathing a little) until the snowball slumps into a heap, then
+        /// gets back to work. If it never does, it gives up and leaves.
+        void Wait(float dt, World w)
+        {
+            waited += dt;
+            Key k = Rest;
+            k.Hip -= 0.01f * (0.5f - 0.5f * (float)Math.Cos(waited * 2.4f));
+            Pose(k, false);
+            LetGo(dt);
+            if (PlanShovelful(w)) { waiting = false; time = 0f; }
+            else if (!blocked || waited > MostWait) { waiting = false; Leave(w); }
+        }
+
+        /// How far it can go before its blade meets the snowball ahead of it (NaN if there is none).
+        float BallStop(World w)
+        {
+            float edge = w.BallAhead(S, x, Dir);
+            return float.IsNaN(edge) ? float.NaN : edge - Dir * (BladeFrontX() * Size + Scale);
+        }
+
+        /// The stretch of floor its body and shovel take up while it works, which a snowball can't roll through.
+        /// False when it isn't working (arriving or leaving, up in the air).
+        public bool Span(out float from, out float to)
+        {
+            float back = x - Dir * 0.22f * Size, front = x + Dir * BladeFrontX() * Size;
+            from = Math.Min(back, front);
+            to = Math.Max(back, front);
+            return stage == Stage.Work;
+        }
+
         /// Shares the snow still ahead out into equal shovelfuls, so that the last one ends with the
-        /// blade exactly at the far end. False when there is nothing left to do.
-        bool PlanShovelful()
+        /// blade exactly at the far end (or at the first snowball in the way). False when there is nothing
+        /// left to do.
+        bool PlanShovelful(World w)
         {
             float reach = BladeFrontX() * Size - 2f;
             float end = Dir > 0 ? S.Right - reach : S.Left + reach;
+            float stop = BallStop(w);
+            blocked = !float.IsNaN(stop) && Dir * (stop - end) < 0f;
+            if (blocked) end = stop;
             float ahead = Dir * (end - x);
             float usual = PushDistance * Size;
             cycleFrom = x;

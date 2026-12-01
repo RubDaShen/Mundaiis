@@ -22,7 +22,8 @@ namespace Mundaiis
         public bool Idle;                     // a floor that is switched off (no snow on the taskbar wanted)
 
         public int W;                         // number of columns
-        public readonly int CapPx, Pad, Drop, BH;   // strip layout: CapPx + Pad rows above the line, Drop below
+        public int CapPx, BH;                 // strip layout: CapPx + Pad rows above the line (more while a heap settles), Drop below
+        public readonly int Pad, Drop;
         public float[] H;                     // snow height per column, in pixels
         public float[] Cap;                   // how high each column may grow
         public float[] Hill;                  // 0..1, where drifts like to form
@@ -44,6 +45,26 @@ namespace Mundaiis
         readonly int edgeZone;
         readonly int cornerR;
         readonly int[] profile;               // a branch: how far below Top its upper side runs, column by column
+        readonly int baseCapPx;
+
+        // A snowball that fell apart here: for a while its snow stands taller than the pile may (room: how much
+        // taller, column by column). It starts out in the ball's shape, gives way under its own weight, and
+        // settles down to the pile's usual depth.
+        float[] room;
+        float[] under;                        // how deep the pile was where it landed, before it did
+        float heapBase;                       // ...at the lowest, under it: it sinks down towards there, keeping its shape
+        int heapFrom, heapTo;                 // the columns it covers, with room to slump into
+        float heapStep, heapSlope;            // how steep a step its sides stood at first; how steep they may stand now
+        bool heapHolds;                       // giving way: the smoothing leaves it alone (the slumping shapes it)
+        double heapSince;
+        const float SnapTime = 0.06f;         // seconds its upright sides take to give way...
+        const float SagSlope = 2.5f;          // ...down to this steep (rise per column)...
+        const float GiveTime = 0.6f;          // ...and its top to sag down to the way snow usually lies...
+        const float SinkFrom = 0.15f;         // ...while from this many seconds on it sinks too...
+        const float SettleTime = 0.8f;        // ...by about two thirds every this many seconds, till it fits the pile
+
+        /// A heap giving way right now (it slumps faster than snow usually does).
+        public bool Slumping { get { return room != null && heapHolds; } }
 
         public Surface(IntPtr hwnd, SurfaceKind kind, int left, int top, int right, float scale, int seed,
                        int[] profile = null, float cap = 0f)
@@ -61,6 +82,7 @@ namespace Mundaiis
             if (profile != null) foreach (int v in profile) dip = Math.Max(dip, v);
             Drop = dip + 3;
             BH = CapPx + Pad + Drop;
+            baseCapPx = CapPx;
             edgeZone = kind == SurfaceKind.Window ? Math.Max(3, (int)(10f * scale))
                      : kind == SurfaceKind.Branch ? Math.Max(3, (int)(5f * scale)) : 0;
             Top = top;
@@ -73,6 +95,14 @@ namespace Mundaiis
         /// Lays the pile out over [left, right), keeping whatever snow is still over the ledge.
         public void Layout(int left, int right, float[] oldH, int oldLeft)
         {
+            if (room != null)
+            {
+                room = null;                  // a heap still settling is done settling (it gets cut down to size below)
+                under = null;
+                heapHolds = false;
+                CapPx = baseCapPx;
+                BH = CapPx + Pad + Drop;
+            }
             int w = Math.Max(1, right - left);
             var h = new float[w];
             var cap = new float[w];
@@ -159,7 +189,7 @@ namespace Mundaiis
                 if (i < 0) { SpillL += amount; continue; }
                 if (i >= W) { SpillR += amount; continue; }
                 H[i] += amount * (0.45f + 0.8f * Hill[i]);
-                if (H[i] > Cap[i]) Overflow(i);
+                if (H[i] > Limit(i)) Overflow(i);
             }
             MarkDirty(c - rk, c + rk);
             ActiveUntil = now + 4.0;
@@ -167,10 +197,16 @@ namespace Mundaiis
 
         bool Room(int i) { return i >= 0 && i < W && Cap[i] > 0f; }
 
+        /// How deep the snow in column i may be: its cap, or more where a heap is settling.
+        float Limit(int i) { return room == null ? Cap[i] : Cap[i] + room[i]; }
+
+        bool Holding(int i) { return heapHolds && i >= heapFrom && i < heapTo; }
+
         void Overflow(int i)
         {
-            float extra = H[i] - Cap[i];
-            H[i] = Cap[i];
+            float limit = Limit(i);
+            float extra = H[i] - limit;
+            H[i] = limit;
             if (Kind == SurfaceKind.Ground) return;           // taskbar / screen bottom: it just packs down
             if (i < edgeZone) SpillL += extra;
             else if (i >= W - edgeZone) SpillR += extra;
@@ -187,14 +223,14 @@ namespace Mundaiis
             {
                 float cur = H[i];
                 float next = H[i + 1];
-                if (Cap[i] <= 0f) { prev = cur; continue; }        // no room for snow here (under a higher branch): a wall
-                float left = i == Barrier || Cap[i - 1] <= 0f ? cur : prev;
-                float right = i + 1 == Barrier || Cap[i + 1] <= 0f ? cur : next;
+                if (Cap[i] <= 0f || Holding(i)) { prev = cur; continue; }    // no room for snow here (under a higher branch), or a heap holding its shape: a wall
+                float left = i == Barrier || Cap[i - 1] <= 0f || Holding(i - 1) ? cur : prev;
+                float right = i + 1 == Barrier || Cap[i + 1] <= 0f || Holding(i + 1) ? cur : next;
                 float delta = k * (left - 2f * cur + right);
                 prev = cur;
                 if (delta > -0.004f && delta < 0.004f) continue;
                 H[i] = cur + delta;
-                if (H[i] > Cap[i]) Overflow(i);
+                if (H[i] > Limit(i)) Overflow(i);
                 if (i < lo) lo = i;
                 hi = i;
             }
@@ -210,18 +246,19 @@ namespace Mundaiis
                 int i = forward ? k : n - 1 - k;
                 if (Cap[i] <= 0f || Cap[i + 1] <= 0f) continue;   // it doesn't slump into a spot with no room for it
                 float maxSlope = i + 1 == Barrier ? Math.Max(MaxSlope, BarrierStep) : MaxSlope;
+                if (room != null && i >= heapFrom && i < heapTo) maxSlope = Math.Max(maxSlope, heapSlope);    // a heap's sides, giving way
                 float d = H[i] - H[i + 1];
                 if (d > maxSlope)
                 {
                     float m = (d - maxSlope) * 0.5f;
                     H[i] -= m; H[i + 1] += m;
-                    if (H[i + 1] > Cap[i + 1]) Overflow(i + 1);
+                    if (H[i + 1] > Limit(i + 1)) Overflow(i + 1);
                 }
                 else if (d < -maxSlope)
                 {
                     float m = (-d - maxSlope) * 0.5f;
                     H[i + 1] -= m; H[i] += m;
-                    if (H[i] > Cap[i]) Overflow(i);
+                    if (H[i] > Limit(i)) Overflow(i);
                 }
                 else continue;
                 if (i < lo) lo = i;
@@ -245,9 +282,115 @@ namespace Mundaiis
             return (float)h;
         }
 
+        /// A snowball falls apart here: its snow stands in the ball's shape (h[k]: how deep at column c0 + k),
+        /// deeper than the pile may usually be. It holds that shape for a moment, then gives way under its own
+        /// weight (its sides slump the way a cut the shoveler leaves does) and settles to the usual depth.
+        public void Heap(int c0, float[] h, double now)
+        {
+            float tallest = 0f;
+            for (int k = 0; k < h.Length; k++) tallest = Math.Max(tallest, h[k]);
+            if (tallest <= 0f) return;
+            int reach = (int)Math.Ceiling(tallest / MaxSlope) + 1;
+            int a = Math.Max(0, c0 - reach), b = Math.Min(W, c0 + h.Length + reach);
+            if (a >= b) return;
+            if (room == null)
+            {
+                room = new float[W];
+                under = new float[W];
+                for (int i = 0; i < W; i++) under[i] = Math.Min(H[i], Cap[i]);
+                heapFrom = a;
+                heapTo = b;
+            }
+            else
+            {
+                for (int i = a; i < b; i++) if (i < heapFrom || i >= heapTo) under[i] = Math.Min(H[i], Cap[i]);
+                heapFrom = Math.Min(heapFrom, a);
+                heapTo = Math.Max(heapTo, b);
+            }
+            // room for it: its own shape, with slopes as steep as snow lies running down from it, to slump into
+            var shape = new float[b - a];
+            for (int k = 0; k < h.Length; k++)
+            {
+                int i = c0 + k;
+                if (i >= a && i < b) shape[i - a] = Math.Max(shape[i - a], h[k]);
+            }
+            for (int i = 1; i < shape.Length; i++) shape[i] = Math.Max(shape[i], shape[i - 1] - MaxSlope);
+            for (int i = shape.Length - 2; i >= 0; i--) shape[i] = Math.Max(shape[i], shape[i + 1] - MaxSlope);
+            for (int i = a; i < b; i++)
+                if (Kind == SurfaceKind.Ground || (i >= edgeZone && i < W - edgeZone))     // (near a window's end, it pours off)
+                    room[i] = Math.Max(room[i], shape[i - a] - Cap[i]);
+            // the snow takes the ball's shape
+            float low = float.MaxValue;
+            for (int k = 0; k < h.Length; k++)
+            {
+                int i = c0 + k;
+                if (i >= 0 && i < W && h[k] > 0f) low = Math.Min(low, under[i]);
+            }
+            heapBase = heapHolds ? Math.Min(heapBase, low) : low;
+            for (int k = 0; k < h.Length; k++)
+            {
+                int i = c0 + k;
+                if (i < 0 || i >= W || h[k] <= H[i]) continue;
+                H[i] = h[k];
+                if (H[i] > Limit(i)) Overflow(i);
+            }
+            float step = SagSlope;
+            for (int i = Math.Max(1, a); i < Math.Min(W, b + 1); i++) step = Math.Max(step, Math.Abs(H[i] - H[i - 1]));
+            heapStep = step;
+            heapSlope = step;
+            heapHolds = true;
+            heapSince = now;
+            if (tallest + 2f > CapPx) Restrip((int)Math.Ceiling(tallest) + 2);     // the strip grows to fit it
+            MarkDirty(a - 1, b);
+            ActiveUntil = Math.Max(ActiveUntil, now + 4.0);
+        }
+
+        /// One frame of a heap settling (see Heap): giving way, then sinking down.
+        public void Settle(double now, float dt)
+        {
+            if (room == null) return;
+            float t = (float)(now - heapSince);
+            if (t < SnapTime) heapSlope = MathX.Lerp(heapStep, SagSlope, t / SnapTime);
+            else heapSlope = MathX.Lerp(SagSlope, MaxSlope, MathX.SmoothStep(SnapTime, GiveTime, t));
+            heapHolds = t < GiveTime;
+            ActiveUntil = Math.Max(ActiveUntil, now + 2.0);
+            if (t < SinkFrom) return;
+            // and it sinks under its weight, keeping its rounded shape, until it is no deeper than the pile may be
+            float keep = (float)Math.Exp(-dt / SettleTime), worst = float.MinValue;
+            for (int i = heapFrom; i < heapTo; i++)
+            {
+                float over = H[i] - heapBase;
+                if (over > 0f) H[i] = Math.Max(Math.Min(H[i], under[i]), heapBase + over * keep);
+                room[i] = Math.Max(room[i] * keep, H[i] - Cap[i]);
+                if (H[i] - Cap[i] > worst) worst = H[i] - Cap[i];
+            }
+            MarkDirty(heapFrom, heapTo - 1);
+            if (heapHolds || worst > 0.2f) return;
+            for (int i = heapFrom; i < heapTo; i++) if (H[i] > Cap[i]) H[i] = Cap[i];
+            room = null;
+            under = null;
+            heapHolds = false;
+            Restrip(baseCapPx);                                                     // settled: the strip shrinks back
+        }
+
+        /// Re-lays the strip with room for snow capPx deep.
+        void Restrip(int capPx)
+        {
+            if (capPx == CapPx) return;
+            CapPx = capPx;
+            BH = CapPx + Pad + Drop;
+            Pixels = new uint[W * BH];
+            MarkDirty(0, W - 1);
+            Version += 2;
+        }
+
         /// Empties the pile.
         public void Clear()
         {
+            room = null;
+            under = null;
+            heapHolds = false;
+            Restrip(baseCapPx);
             Array.Clear(H, 0, W);
             SpillL = 0f;
             SpillR = 0f;

@@ -26,6 +26,8 @@ namespace Mundaiis
         IntPtr figureBrush;                  // the shoveler: one flat colour, no shading
         readonly Dictionary<uint[], PileTexture> treePictures = new Dictionary<uint[], PileTexture>();   // by the trees' pixels
         readonly List<uint[]> deadPictures = new List<uint[]>();
+        readonly Dictionary<int, PileTexture> ballPictures = new Dictionary<int, PileTexture>();         // by size (shading: size + 1000)
+        readonly List<int> deadBalls = new List<int>();
         bool visible = true, revealed;
         double retryAt;
 
@@ -148,6 +150,8 @@ namespace Mundaiis
         void ReleaseDevice()
         {
             FreeTrees();
+            foreach (PileTexture t in ballPictures.Values) FreeTexture(t);
+            ballPictures.Clear();
             foreach (PileTexture t in textures.Values) FreeTexture(t);
             textures.Clear();
             if (atlasPtr != IntPtr.Zero) { Marshal.Release(atlasPtr); atlasPtr = IntPtr.Zero; }
@@ -222,7 +226,9 @@ namespace Mundaiis
 
             // 1. snow piles, back-most first, with whatever is behind other windows cut away. Each pine tree
             //    goes in at the depth of what it stands on (the floor, or its window): behind its own snow and
-            //    the snow it stands in, in front of what's further back.
+            //    the snow it stands in, in front of what's further back. Snowballs go in just before the snow
+            //    they rest on, which covers the bit of them pressed into it; one falling apart, just after it,
+            //    fading into the snow it turned into.
             List<Surface> list = w.Surfaces;
             List<PineTree> trees = w.Trees;           // back to front, too
             int nextTree = 0;
@@ -230,30 +236,10 @@ namespace Mundaiis
             {
                 Surface s = list[k];
                 while (nextTree < trees.Count && s.Z <= trees[nextTree].Z) DrawTree(w, trees[nextTree++], ox, oy, b);
-                if (!s.HasSnow) continue;
-                float lean = s.DrawDX;                                     // the tree's snow sways with it
-                int reach = lean == 0f ? 0 : (int)Math.Ceiling(Math.Abs(lean));
-                var pr = new RECT(s.Left - reach, s.BitmapTop, s.Right + reach, s.BitmapTop + s.BH);
-                if (!pr.Intersects(b)) continue;
-                PileTexture t = TextureFor(s);
-                if (t == null) continue;
-                var dest = new D2D_RECT_F(s.Left + lean - ox, pr.Top - oy, s.Right + lean - ox, pr.Bottom - oy);
-                var src = new D2D_RECT_F(0f, 0f, s.W, s.BH);
-                int filter = lean == 0f ? D2D.INTERPOLATION_NEAREST : D2D.INTERPOLATION_LINEAR;
-                List<RECT> parts = w.VisiblePieces(pr, s.Z);
-                if (parts.Count == 1 && parts[0].SameAs(pr))
-                {
-                    rt.DrawBitmap(t.Ptr, ref dest, 1f, filter, ref src);
-                    continue;
-                }
-                for (int p = 0; p < parts.Count; p++)
-                {
-                    RECT q = parts[p];
-                    var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
-                    rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
-                    rt.DrawBitmap(t.Ptr, ref dest, 1f, filter, ref src);
-                    rt.PopAxisAlignedClip();
-                }
+                bool balls = w.Balls.Count > 0;
+                if (balls) DrawBallsOn(w, s, false, ox, oy, b);
+                DrawPile(w, s, ox, oy, b);
+                if (balls) DrawBallsOn(w, s, true, ox, oy, b);
             }
 
             while (nextTree < trees.Count) DrawTree(w, trees[nextTree++], ox, oy, b);
@@ -290,6 +276,7 @@ namespace Mundaiis
                 if (c.R2 > 0f) Sprite(c.X + c.Ox, c.Y + c.Oy, c.R2, c.Alpha, ox, oy, b);
                 Sprite(c.X, c.Y, c.R, c.Alpha, ox, oy, b);
             }
+            for (int i = 0; i < w.Balls.Count; i++) if (w.Balls[i].S == null) DrawBall(w, w.Balls[i], ox, oy, b);   // ...and snowballs
 
             // 5. snowflakes, far to near
             Flake[] fl = w.Flakes;
@@ -312,7 +299,36 @@ namespace Mundaiis
                 revealed = true;
                 Native.SetLayeredWindowAttributes(Hwnd, 0, 255, Native.LWA_ALPHA);
             }
-            if ((w.Frame & 31) == 0) { SweepTextures(); SweepTrees(w); }
+            if ((w.Frame & 31) == 0) { SweepTextures(); SweepTrees(w); SweepBalls(w); }
+        }
+
+        /// A ledge's snow, with whatever is behind other windows cut away.
+        void DrawPile(World w, Surface s, float ox, float oy, RECT b)
+        {
+            if (!s.HasSnow) return;
+            float lean = s.DrawDX;                                     // the tree's snow sways with it
+            int reach = lean == 0f ? 0 : (int)Math.Ceiling(Math.Abs(lean));
+            var pr = new RECT(s.Left - reach, s.BitmapTop, s.Right + reach, s.BitmapTop + s.BH);
+            if (!pr.Intersects(b)) return;
+            PileTexture t = TextureFor(s);
+            if (t == null) return;
+            var dest = new D2D_RECT_F(s.Left + lean - ox, pr.Top - oy, s.Right + lean - ox, pr.Bottom - oy);
+            var src = new D2D_RECT_F(0f, 0f, s.W, s.BH);
+            int filter = lean == 0f ? D2D.INTERPOLATION_NEAREST : D2D.INTERPOLATION_LINEAR;
+            List<RECT> parts = w.VisiblePieces(pr, s.Z);
+            if (parts.Count == 1 && parts[0].SameAs(pr))
+            {
+                rt.DrawBitmap(t.Ptr, ref dest, 1f, filter, ref src);
+                return;
+            }
+            for (int p = 0; p < parts.Count; p++)
+            {
+                RECT q = parts[p];
+                var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
+                rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
+                rt.DrawBitmap(t.Ptr, ref dest, 1f, filter, ref src);
+                rt.PopAxisAlignedClip();
+            }
         }
 
         void Sprite(float x, float y, float r, float alpha, float ox, float oy, RECT b)
@@ -408,6 +424,96 @@ namespace Mundaiis
                 FreeTexture(treePictures[key]);
                 treePictures.Remove(key);
             }
+        }
+
+        /// The snowballs on ledge s: the ones in one piece, or (falling) the ones falling apart.
+        void DrawBallsOn(World w, Surface s, bool falling, float ox, float oy, RECT b)
+        {
+            List<Snowball> balls = w.Balls;
+            for (int i = 0; i < balls.Count; i++)
+                if (balls[i].S == s && (balls[i].Collapsing >= 0) == falling) DrawBall(w, balls[i], ox, oy, b);
+        }
+
+        /// A snowball: its picture turned as far as it has rolled, with its shading laid over it upright (the
+        /// light doesn't turn with it), and cut away wherever a window stands in front of it.
+        void DrawBall(World w, Snowball ball, float ox, float oy, RECT bounds)
+        {
+            if (ball.Gone || ball.R < 0.3f || ball.Opacity <= 0.004f) return;
+            int k = SnowballArt.PictureFor(ball.R);
+            float f = ball.R / SnowballArt.Radius[k];
+            float sx = f, sy = f;
+            float half = SnowballArt.Size[k] * 0.5f;
+            float cx = ball.X, cy = ball.Y;
+            var r = new RECT((int)Math.Floor(cx - half * sx) - 1, (int)Math.Floor(cy - half * sy) - 1,
+                             (int)Math.Ceiling(cx + half * sx) + 1, (int)Math.Ceiling(cy + half * sy) + 1);
+            if (!r.Intersects(bounds)) return;
+            IntPtr body = BallPicture(k, false), shade = BallPicture(k, true);
+            if (body == IntPtr.Zero || shade == IntPtr.Zero) return;
+            RECT shown = r;
+            if (ball.Collapsing >= 0 && ball.S != null)       // falling apart: what hung past its window's end has dropped off
+            {
+                shown.Left = Math.Max(shown.Left, ball.S.Left);
+                shown.Right = Math.Min(shown.Right, ball.S.Right);
+                if (shown.Right <= shown.Left) return;
+            }
+            List<RECT> parts = ball.S != null ? w.VisiblePieces(shown, ball.S.Z) : null;
+            bool whole = parts == null || (parts.Count == 1 && parts[0].SameAs(r));
+            int count = whole ? 1 : parts.Count;
+            float cos = (float)Math.Cos(ball.Angle), sin = (float)Math.Sin(ball.Angle);
+            var turned = new D2D_MATRIX_3X2_F { M11 = cos * sx, M12 = sin * sy, M21 = -sin * sx, M22 = cos * sy, Dx = cx - ox, Dy = cy - oy };
+            var upright = new D2D_MATRIX_3X2_F { M11 = sx, M22 = sy, Dx = cx - ox, Dy = cy - oy };
+            var plain = new D2D_MATRIX_3X2_F { M11 = 1f, M22 = 1f };
+            var dest = new D2D_RECT_F(-half, -half, half, half);
+            var src = new D2D_RECT_F(0f, 0f, SnowballArt.Size[k], SnowballArt.Size[k]);
+            for (int p = 0; p < count; p++)
+            {
+                if (!whole)
+                {
+                    RECT q = parts[p];
+                    var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
+                    rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
+                }
+                rt.SetTransform(ref turned);
+                rt.DrawBitmap(body, ref dest, ball.Opacity, D2D.INTERPOLATION_LINEAR, ref src);
+                rt.SetTransform(ref upright);
+                rt.DrawBitmap(shade, ref dest, ball.Opacity, D2D.INTERPOLATION_LINEAR, ref src);
+                rt.SetTransform(ref plain);
+                if (!whole) rt.PopAxisAlignedClip();
+            }
+        }
+
+        /// A snowball's picture (or its shading) at size k, on the graphics card.
+        IntPtr BallPicture(int k, bool shading)
+        {
+            int key = shading ? k + 1000 : k;
+            PileTexture pic;
+            if (ballPictures.TryGetValue(key, out pic)) return pic.Ptr;
+            int n = SnowballArt.Size[k];
+            ID2D1Bitmap bmp = CreateBitmap(shading ? SnowballArt.Shade(k) : SnowballArt.Body(k), n, n);
+            if (bmp == null) return IntPtr.Zero;
+            pic = new PileTexture();
+            pic.Bitmap = bmp;
+            pic.Ptr = Marshal.GetComInterfaceForObject(bmp, typeof(ID2D1Bitmap));
+            ballPictures[key] = pic;
+            return pic.Ptr;
+        }
+
+        /// Lets go of big snowball pictures no snowball is about the size of any more (a giant one's take a lot of room).
+        void SweepBalls(World w)
+        {
+            if (ballPictures.Count == 0) return;
+            deadBalls.Clear();
+            foreach (int key in ballPictures.Keys)
+            {
+                int k = key % 1000;
+                if (SnowballArt.Size[k] > SnowballArt.QuickSize && !SnowballArt.InUse(k, w.Balls)) deadBalls.Add(key);
+            }
+            foreach (int key in deadBalls)
+            {
+                FreeTexture(ballPictures[key]);
+                ballPictures.Remove(key);
+            }
+            SnowballArt.Trim(w.Balls);
         }
 
         /// A stick figure: lines with round ends (a dot at each end) and a ring for the head.

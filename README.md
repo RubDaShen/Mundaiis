@@ -14,6 +14,14 @@ own on top: it rides along when you move the window (shedding its snow if you mo
 when the window goes away, is shrunk out from under it or is shaken hard, the tree falls and shrinks
 away.
 
+Move the mouse pointer sideways through a pile of snow and it rolls up a snowball. Keep pushing and
+the snowball picks up the snow in its way, growing as it rolls (as big as there's snow for) and
+leaving a track behind it. Snowballs knock into each other and push each other along. Leave one alone
+for 3 seconds (no pointer and no other snowball pushing it) and it falls apart: its snow keeps the
+ball's shape for a moment, then gives way under its own weight and sinks into a mound, like the rest
+of the pile. Roll it off the end of a window and it drops (a long drop breaks it apart); jerk its
+window and it flies off.
+
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
 with it.
@@ -21,7 +29,8 @@ with it.
 When the floor is buried, a little blue stick figure fades in up in the air (arms flung out,
 shovel held high), drops down and clears the floor from one end to the other, tossing each
 shovelful over its shoulder. When it is done it crouches, leaps, stretches out in mid-air and
-fades away. Then the snow can pile up all over again.
+fades away. Then the snow can pile up all over again. It can't shovel up a snowball, though: it stops
+and waits beside one until it slumps into a heap, and then shovels that up too.
 
 Works on Windows 10 and 11.
 
@@ -37,6 +46,7 @@ Works on Windows 10 and 11.
   - Wind: Calm, Breezy, Gusty
   - Snow piles up on windows / on the taskbar
   - Pine tree: Cartoon, Classic or None; on snowy windows too
+  - Roll snowballs with the mouse pointer
   - Snow shoveler clears the taskbar, or call the snow shoveler now
   - Hide during full-screen apps (on by default, for games and videos)
   - Hide from screenshots & screen sharing
@@ -60,7 +70,8 @@ typically uses well under 1% of the CPU.
 | `src/World.cs` | Flakes, finding windows, landing, shaking snow off |
 | `src/Surface.cs` | One snow pile: drift shape, smoothing, drawing the pile |
 | `src/Shoveler.cs` | The snow shoveler: its skeleton, poses and shovelling |
-| `src/Pointer.cs` | The mouse pointer's outline, which snowflakes bump into |
+| `src/Pointer.cs` | The mouse pointer's outline, which snowflakes bump into and snowballs get pushed by |
+| `src/Snowball.cs` | Snowballs: rolling one up, rolling it along and growing it, slumping, and its picture |
 | `src/PineTree.cs` | The pine tree: its picture, and the ledges along its branches that catch snow |
 | `src/PineArt.cs` | The cartoon pine tree as shapes, traced from `assets/textures-references/pine-tree.png` by `tools/trace-tree.cmd` |
 | `src/Overlay.cs` | The transparent click-through window and Direct2D drawing |

@@ -156,7 +156,7 @@ namespace Mundaiis
         void DrawText();
         void DrawTextLayout();
         void DrawGlyphRun();
-        void SetTransform();
+        [PreserveSig] void SetTransform([In] ref D2D_MATRIX_3X2_F transform);
         void GetTransform();
         [PreserveSig] void SetAntialiasMode(int antialiasMode);
         void GetAntialiasMode();

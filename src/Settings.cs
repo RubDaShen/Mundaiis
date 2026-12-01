@@ -14,6 +14,7 @@ namespace Mundaiis
         public bool Tree = true;             // the pine tree at the bottom of the main screen...
         public bool CartoonTree = true;      // ...drawn in the cartoon style (or the classic one)
         public bool WindowTrees = true;      // ...and more sprouting on snowy windows now and then
+        public bool Snowballs = true;        // moving the mouse pointer through a pile rolls up a snowball
         public bool HideInFullscreen = true;
         public bool HideFromCapture = false;
         public bool Paused = false;
@@ -48,6 +49,7 @@ namespace Mundaiis
                         case "Tree": s.Tree = val == "1"; break;
                         case "CartoonTree": s.CartoonTree = val == "1"; break;
                         case "WindowTrees": s.WindowTrees = val == "1"; break;
+                        case "Snowballs": s.Snowballs = val == "1"; break;
                         case "HideInFullscreen": s.HideInFullscreen = val == "1"; break;
                         case "HideFromCapture": s.HideFromCapture = val == "1"; break;
                         case "Paused": s.Paused = val == "1"; break;
@@ -74,6 +76,7 @@ namespace Mundaiis
                     "Tree=" + Flag(Tree),
                     "CartoonTree=" + Flag(CartoonTree),
                     "WindowTrees=" + Flag(WindowTrees),
+                    "Snowballs=" + Flag(Snowballs),
                     "HideInFullscreen=" + Flag(HideInFullscreen),
                     "HideFromCapture=" + Flag(HideFromCapture),
                     "Paused=" + Flag(Paused),

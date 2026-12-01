@@ -64,7 +64,7 @@ namespace Mundaiis
         readonly EventWaitHandle shovelEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShovelEventName);
         NotifyIcon tray;
         ContextMenuStrip menu;
-        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, windowTreesItem, shovelerItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, windowTreesItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
         ToolStripMenuItem[] densityItems, windItems, treeItems;
         volatile bool rebuild = true;
         volatile bool locked;
@@ -270,6 +270,8 @@ namespace Mundaiis
             windowTreesItem = new ToolStripMenuItem("On snowy windows too", null,
                 (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
             tree.DropDownItems.Add(windowTreesItem);
+            snowballsItem = new ToolStripMenuItem("Roll snowballs with the mouse pointer", null,
+                (s, e) => { settings.Snowballs = !settings.Snowballs; Changed(); });
             fullscreenItem = new ToolStripMenuItem("Hide during full-screen apps", null,
                 (s, e) => { settings.HideInFullscreen = !settings.HideInFullscreen; Changed(); });
             captureItem = new ToolStripMenuItem("Hide from screenshots && screen sharing", null, (s, e) =>
@@ -283,6 +285,7 @@ namespace Mundaiis
             menu.Items.Add(windowsItem);
             menu.Items.Add(taskbarItem);
             menu.Items.Add(tree);
+            menu.Items.Add(snowballsItem);
             menu.Items.Add(shovelerItem);
             menu.Items.Add(new ToolStripMenuItem("Call the snow shoveler now", null, (s, e) => world.CallShoveler()));
             menu.Items.Add(new ToolStripSeparator());
@@ -328,6 +331,7 @@ namespace Mundaiis
             treeItems[2].Checked = !settings.Tree;
             windowTreesItem.Checked = settings.WindowTrees;
             windowTreesItem.Enabled = settings.Tree;
+            snowballsItem.Checked = settings.Snowballs;
             shovelerItem.Checked = settings.Shoveler;
             fullscreenItem.Checked = settings.HideInFullscreen;
             captureItem.Checked = settings.HideFromCapture;

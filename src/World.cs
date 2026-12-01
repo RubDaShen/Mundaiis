@@ -51,7 +51,7 @@ namespace Mundaiis
     }
 
     /// Everything that moves: the snowflakes, the windows they land on, the piles and what falls off them.
-    internal sealed class World
+    internal sealed partial class World
     {
         // ---- Snowflake tuning. One number per Snowfall setting, in the tray menu's order:
         //                                         Light  Moderate  Heavy  Blizzard
@@ -73,6 +73,10 @@ namespace Mundaiis
         const float WindowTreeChance = 0.2f;                                         // ...gets this chance (0.2 = 1 in 5) to sprout a pine tree there (one per window)...
         const float WindowTreeSnow = 3f;                                             // ...once its snow is this deep on average (pixels at 100% scaling)
         const float TreeKnockSpeed = 800f;                                           // shaking a window back and forth this fast (pixels a second at 100%) knocks its tree off
+        const float SnowballStart = 14f;                                             // moving the pointer this far through a pile rolls up a snowball (pixels at 100%)...
+        const float SnowballGrowth = 0.16f;                                          // ...which gets this many pixels wider for every pixel it rolls through deep snow (no limit: in thinner snow, a big one grows more slowly)
+        const float SnowballLasts = 3f;                                              // a snowball left alone this many seconds (by the pointer and by other snowballs) slumps into a heap of snow
+        const float SnowballKnockSpeed = 800f;                                       // moving a window this fast (pixels a second at 100%) throws its snowball off
         // back to front; at the same depth, the pine tree's snow before the floor's (which covers its trunk)
         static readonly Comparison<PineTree> TreesBackToFront = (a, b) => b.Z.CompareTo(a.Z);
         static readonly Comparison<Surface> BackToFront = (a, b) => a.Z != b.Z ? b.Z.CompareTo(a.Z)
@@ -153,6 +157,7 @@ namespace Mundaiis
             Sparkles.Clear();
             Shovelers.Clear();
             Tossed.Clear();
+            Balls.Clear();
             Displays.Clear();
             Displays.AddRange(list);
             Flakes = new Flake[0];
@@ -271,6 +276,7 @@ namespace Mundaiis
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
             if (PointerHitsFlakes) pointer.Update(Displays); else pointer.Active = false;
             UpdateTrees(dt);
+            UpdateSnowballs(dt);
             UpdateFlakes(dt);
             UpdateClumps(dt);
             UpdatePiles(dt);
@@ -279,7 +285,7 @@ namespace Mundaiis
             for (int i = 0; i < Surfaces.Count; i++) Surfaces[i].RenderDirty();
 
             Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0
-                        || Shovelers.Count > 0 || Tossed.Count > 0 || TreesBusy();
+                        || Shovelers.Count > 0 || Tossed.Count > 0 || Balls.Count > 0 || TreesBusy();
             long sig = 17;
             foreach (Surface s in Surfaces)
             {
@@ -296,6 +302,11 @@ namespace Mundaiis
             {
                 sig = sig * 31 + t.Left; sig = sig * 31 + t.Top; sig = sig * 31 + t.Z;
                 sig = sig * 31 + (long)Math.Round(t.Sway * 8f); sig = sig * 31 + (long)Math.Round(t.Size * 64f);
+            }
+            foreach (Snowball b in Balls)
+            {
+                sig = sig * 31 + (long)Math.Round(b.X * 4f); sig = sig * 31 + (long)Math.Round(b.Y * 4f);
+                sig = sig * 31 + (long)Math.Round(b.R * 8f); sig = sig * 31 + (long)Math.Round(b.Angle * 32f);
             }
             Signature = sig;
         }
@@ -538,6 +549,7 @@ namespace Mundaiis
             float dx = r.Left - s.Left, dy = r.Top - s.Top;
             foreach (PineTree t in windowTrees) if (t.Host == s) t.BaseX += dx;      // its tree comes along
             float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+            foreach (Snowball b in Balls) if (b.S == s) Carry(b, dx, dy, step, dist > 400f * s.Scale);   // and its snowballs
             float speed = dist / step / s.Scale;                  // logical pixels per second
             float f = dist > 400f * s.Scale ? 1f : MathX.Clamp((speed - 160f) / 1600f, 0f, 0.35f);
             if (f > 0f && s.HasSnow) Release(s, f, dx / step * 0.35f, Math.Min(0f, dy / step) * 0.25f);
@@ -612,6 +624,7 @@ namespace Mundaiis
         {
             foreach (Surface s in Surfaces) if (s.HasSnow) Release(s, 1f, 0f, -30f * s.Scale);
             foreach (PineTree t in Trees) if (t.Standing) t.Shake(Time, 1f, rnd.Next(2) == 0 ? 1f : -1f);
+            BurstBalls();
         }
 
         void CheckFullscreen()
@@ -672,6 +685,12 @@ namespace Mundaiis
                 {
                     Knock(f, nx, ny, vx, accum, dt);
                     if (Recycle(ref f, paused)) gone++;
+                    Flakes[i] = f;
+                    continue;
+                }
+                if (Balls.Count > 0 && Stick(nx, ny, (float)Math.PI * f.R * f.R * accum))
+                {
+                    if (Recycle(ref f, paused)) gone++;          // it hit a snowball and stuck to it
                     Flakes[i] = f;
                     continue;
                 }
@@ -840,9 +859,11 @@ namespace Mundaiis
                     c.PushY *= keep;
                     if (push * keep < 2f * c.Scale) { c.PushX = 0f; c.PushY = 0f; }
                 }
-                Surface hit = ny > c.Y ? FindLanding(nx, c.Y + c.R * 0.5f, ny + c.R * 0.5f, c.Source) : null;
+                bool stuck = Balls.Count > 0 && Stick(nx, ny, (float)Math.PI * (c.R * c.R + c.R2 * c.R2) * 0.9f);
+                Surface hit = !stuck && ny > c.Y ? FindLanding(nx, c.Y + c.R * 0.5f, ny + c.R * 0.5f, c.Source) : null;
                 bool remove;
-                if (hit != null)
+                if (stuck) remove = true;                    // it hit a snowball and stuck to it
+                else if (hit != null)
                 {
                     hit.Deposit(nx, (float)Math.PI * (c.R * c.R + c.R2 * c.R2) * 0.9f, c.R, Time);
                     remove = true;
@@ -869,10 +890,12 @@ namespace Mundaiis
             for (int k = 0; k < Surfaces.Count; k++)
             {
                 Surface s = Surfaces[k];
+                s.Settle(Time, dt);                   // a snowball that fell apart here, settling
                 if (s.ActiveUntil > Time)
                 {
                     s.Smooth(smooth);
                     s.Relax(forward);
+                    if (s.Slumping) { s.Relax(!forward); s.Relax(forward); }
                 }
                 if (s.Kind == SurfaceKind.Ground) { s.SpillL = 0f; s.SpillR = 0f; continue; }
                 float lump = (float)Math.PI * (1.5f * s.Scale) * (1.5f * s.Scale);
