@@ -33,6 +33,8 @@ namespace Mundaiis
         const float TrunkTop = 0.5f, TrunkHalfTop = 0.026f, TrunkHalfBase = 0.036f;
 
         public readonly Display D;
+        public readonly Surface Host;            // the window ledge it stands on (null: the screen's floor)
+        public float BaseX;                      // ...and where its trunk stands on it (screen x)
         public readonly bool Cartoon;
         public readonly float Scale;
         public readonly int W, H;                // the picture's size
@@ -43,6 +45,16 @@ namespace Mundaiis
         public int Z;                            // its place in the z-order: the floor's, in front of the windows
         public float Sway;                       // how far its top leans just now (pixels; + is to the right)
         public double LastShake = -10;
+        public float Size = 1f;                  // drawn at this size: a window's tree grows in, and shrinks away as it falls
+        public bool Falling, Gone;
+        const float GrowTime = 0.45f, FallTime = 1f;
+        bool grown;
+        double born, fellAt;
+        float drop, dropSpeed;                   // how far it has fallen, and how fast it is falling (pixels, pixels a second)...
+        float drift, driftSpeed;                 // ...and sideways (flung off a shaken window)
+        public int Turns;                        // its window shaken hard: how often it has turned round just now...
+        public double LastJolt = -10;            // ...when it last moved fast...
+        public float JoltVX, JoltVY;             // ...and which way (pixels a second)
         readonly float unit;                     // pixels per unit of height
         readonly float axis;                     // the trunk's x in the picture
         readonly float ground;                   // the picture row it stands on
@@ -53,11 +65,24 @@ namespace Mundaiis
         double swayStart = -10;
         float swayAmp, swayDir;
 
-        public PineTree(Display d, Random rnd, bool cartoon)
+        // the pictures already painted, one for each style and scaling, shared by all the trees
+        sealed class Painted { public uint[] Pixels; public float[] Silhouette, Trunk; }
+        static readonly Dictionary<float, Painted> painted = new Dictionary<float, Painted>();
+
+        /// The tree on the screen's floor.
+        public PineTree(Display d, Random rnd, bool cartoon) : this(d, rnd, cartoon, null, 0f, 0.0) { }
+
+        /// A tree standing on a window's ledge (host), its trunk at screen x baseX: it grows in from now.
+        public PineTree(Display d, Random rnd, bool cartoon, Surface host, float baseX, double now)
         {
             D = d;
+            Host = host;
+            BaseX = baseX;
             Cartoon = cartoon;
-            Scale = d.Scale;
+            Scale = host != null ? host.Scale : d.Scale;
+            grown = host == null;
+            born = now;
+            if (host != null) Size = 0f;
             unit = Tall * Scale;
             if (cartoon)
             {
@@ -75,10 +100,26 @@ namespace Mundaiis
             }
             H = (int)Math.Ceiling(ground) + 1;
             axis = W * 0.5f;
-            Pixels = new uint[W * H];
-            if (cartoon) PaintCartoon(); else Paint();
+            Painted p;
+            float key = (cartoon ? 1000f : 0f) + Scale;
+            if (painted.TryGetValue(key, out p))
+            {
+                Pixels = p.Pixels;
+                silhouette = p.Silhouette;
+                trunk = p.Trunk;
+            }
+            else
+            {
+                Pixels = new uint[W * H];
+                if (cartoon) PaintCartoon(); else Paint();
+                p = new Painted();
+                p.Pixels = Pixels;
+                p.Silhouette = silhouette;
+                p.Trunk = trunk;
+                painted[key] = p;
+            }
             Spot(out Left, out Top);
-            Z = d.Floor.Z;
+            Z = host != null ? host.Z : d.Floor.Z;
             if (cartoon) Tiers = CartoonLedges(rnd, out layerMid);
             else
             {
@@ -92,19 +133,25 @@ namespace Mundaiis
             }
         }
 
-        /// Where the picture belongs: standing on the floor (the top of the taskbar, or the screen's bottom
-        /// edge), near the right corner.
+        /// Where the picture belongs: standing on its window's ledge, or on the floor (the top of the
+        /// taskbar, or the screen's bottom edge) near the right corner.
         void Spot(out int left, out int top)
         {
+            if (Host != null)
+            {
+                top = Host.Top - (int)Math.Ceiling(ground);
+                left = (int)Math.Round(BaseX - axis);
+                return;
+            }
             top = D.Floor.Top - (int)Math.Ceiling(ground);
             left = (int)Math.Round(D.Bounds.Right - (reach * Tall + FromRight) * Scale - axis);
         }
 
-        /// Keeps it standing on the floor, which moves when the taskbar pops up or hides itself, and at the
-        /// floor's place in the z-order. Its snow comes along.
+        /// Keeps it standing on its window or the floor (which moves when the taskbar pops up or hides
+        /// itself), and at that one's place in the z-order. Its snow comes along.
         public void Place()
         {
-            Z = D.Floor.Z;
+            Z = Host != null ? Host.Z : D.Floor.Z;
             foreach (Surface s in Tiers) s.Z = Z;
             int left, top;
             Spot(out left, out top);
@@ -234,6 +281,58 @@ namespace Mundaiis
             return gap == 0 ? 1f : gap == 1 ? 0.6f : 0.35f;
         }
 
+        /// Standing in full: it catches snow and can be shaken (not growing in, nor falling).
+        public bool Standing { get { return grown && !Falling; } }
+
+        /// Something about it is on the move: it grows, sways or falls.
+        public bool Busy { get { return !grown || Falling || Sway != 0f; } }
+
+        /// Its window went away, or isn't under it any more, or threw it off (at vx, vy pixels a second): it
+        /// falls, shrinking away. (Its snow is the world's to drop.)
+        public void Fall(double now, float vx, float vy)
+        {
+            if (Falling) return;
+            Falling = true;
+            fellAt = now;
+            driftSpeed = vx;
+            dropSpeed = vy;
+            Sway = 0f;
+            Z = -2;                              // in front of everything while it falls
+            foreach (Surface s in Tiers) s.Dead = true;
+        }
+
+        /// Grows it in when it sprouts (out a little past full size and back, a cartoon pop), or lets it fall.
+        public void Animate(double now, float dt)
+        {
+            if (Falling)
+            {
+                float t = (float)(now - fellAt) / FallTime;
+                dropSpeed += 980f * Scale * dt;
+                drop += dropSpeed * dt;
+                driftSpeed *= 1f - Math.Min(1f, 1.4f * dt);
+                drift += driftSpeed * dt;
+                Size = 1f - MathX.SmoothStep(0f, 1f, t);
+                if (t >= 1f) Gone = true;
+                return;
+            }
+            if (grown) return;
+            float g = MathX.Clamp01((float)(now - born) / GrowTime), u = g - 1f;
+            Size = 1f + 2.70158f * u * u * u + 1.70158f * u * u;
+            if (g >= 1f) { Size = 1f; grown = true; }
+        }
+
+        /// Where the picture goes on the screen just now: growing from its foot, or shrinking toward its
+        /// middle as it falls.
+        public void Frame(out float x0, out float y0, out float x1, out float y1)
+        {
+            float l = Left + drift, t = Top + drop, r = Left + W + drift, b = Top + H + drop;
+            float ax = Falling ? (l + r) * 0.5f : Left + axis, ay = Falling ? (t + b) * 0.5f : Top + ground;
+            x0 = ax + (l - ax) * Size;
+            x1 = ax + (r - ax) * Size;
+            y0 = ay + (t - ay) * Size;
+            y1 = ay + (b - ay) * Size;
+        }
+
         /// Whether the line from (x0, y0) to (x1, y1) comes anywhere near the picture.
         public bool Near(float x0, float y0, float x1, float y1)
         {
@@ -251,6 +350,7 @@ namespace Mundaiis
 
         public void UpdateSway(double now)
         {
+            if (Falling) { Sway = 0f; return; }
             double t = now - swayStart;
             Sway = t < 1.8 ? swayDir * swayAmp * (float)(Math.Exp(-t / 0.4) * Math.Sin(2.0 * Math.PI * 3.2 * t)) : 0f;
             for (int i = 0; i < Tiers.Length; i++) Tiers[i].DrawDX = SwayAt(Top + layerMid[i]);

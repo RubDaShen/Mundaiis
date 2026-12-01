@@ -38,6 +38,7 @@ namespace Mundaiis
         public int Barrier = -1;              // a shovel cut, between columns Barrier-1 and Barrier: the snow there...
         public float BarrierStep = float.PositiveInfinity;   // ...may stand this tall a step (any height while the shovel holds it)
         public double FullSince = -1, ShovelDelay;
+        public double TreeRoll = -1;          // a window's ledge: when it next gets its chance to sprout a pine tree
 
         readonly float capBase;
         readonly int edgeZone;

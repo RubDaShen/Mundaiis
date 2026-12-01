@@ -9,7 +9,10 @@ as the pointer is moving.
 A little pine tree stands at the bottom of your main screen near the right corner, in front of your
 windows like the snow along the bottom (and riding up with it when a hidden taskbar pops out). Snow
 settles on its branches and slides off their tips onto the branches below. Swipe the mouse pointer
-through it and it sways and shakes its snow off.
+through it and it sways and shakes its snow off. Now and then a snowy window sprouts a pine tree of its
+own on top: it rides along when you move the window (shedding its snow if you move it briskly), and
+when the window goes away, is shrunk out from under it or is shaken hard, the tree falls and shrinks
+away.
 
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
@@ -33,7 +36,7 @@ Works on Windows 10 and 11.
   - Snowfall: Light, Moderate, Heavy, Blizzard
   - Wind: Calm, Breezy, Gusty
   - Snow piles up on windows / on the taskbar
-  - Pine tree: Cartoon, Classic or None
+  - Pine tree: Cartoon, Classic or None; on snowy windows too
   - Snow shoveler clears the taskbar, or call the snow shoveler now
   - Hide during full-screen apps (on by default, for games and videos)
   - Hide from screenshots & screen sharing

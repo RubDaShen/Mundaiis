@@ -64,7 +64,7 @@ namespace Mundaiis
         readonly EventWaitHandle shovelEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShovelEventName);
         NotifyIcon tray;
         ContextMenuStrip menu;
-        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, shovelerItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, windowTreesItem, shovelerItem, fullscreenItem, captureItem, startupItem;
         ToolStripMenuItem[] densityItems, windItems, treeItems;
         volatile bool rebuild = true;
         volatile bool locked;
@@ -266,6 +266,10 @@ namespace Mundaiis
                 });
                 tree.DropDownItems.Add(treeItems[i]);
             }
+            tree.DropDownItems.Add(new ToolStripSeparator());
+            windowTreesItem = new ToolStripMenuItem("On snowy windows too", null,
+                (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
+            tree.DropDownItems.Add(windowTreesItem);
             fullscreenItem = new ToolStripMenuItem("Hide during full-screen apps", null,
                 (s, e) => { settings.HideInFullscreen = !settings.HideInFullscreen; Changed(); });
             captureItem = new ToolStripMenuItem("Hide from screenshots && screen sharing", null, (s, e) =>
@@ -322,6 +326,8 @@ namespace Mundaiis
             treeItems[0].Checked = settings.Tree && settings.CartoonTree;
             treeItems[1].Checked = settings.Tree && !settings.CartoonTree;
             treeItems[2].Checked = !settings.Tree;
+            windowTreesItem.Checked = settings.WindowTrees;
+            windowTreesItem.Enabled = settings.Tree;
             shovelerItem.Checked = settings.Shoveler;
             fullscreenItem.Checked = settings.HideInFullscreen;
             captureItem.Checked = settings.HideFromCapture;

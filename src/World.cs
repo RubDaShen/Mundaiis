@@ -69,7 +69,12 @@ namespace Mundaiis
         const float PointerFling = 1.25f;                                            // ...and a moving pointer bats them away: hit head-on, a bit leaves at this many times its speed
         const float PointerFlingReach = 120f;                                        // ...then the air slows it down fast: the bigger this, the farther it flies
         const float TreeShakeSpeed = 350f;                                           // how fast the pointer must swipe through the pine tree to shake it (pixels a second at 100%)
+        const float WindowTreeEvery = 10f;                                           // every so many seconds, each window with some snow on top...
+        const float WindowTreeChance = 0.2f;                                         // ...gets this chance (0.2 = 1 in 5) to sprout a pine tree there (one per window)...
+        const float WindowTreeSnow = 3f;                                             // ...once its snow is this deep on average (pixels at 100% scaling)
+        const float TreeKnockSpeed = 800f;                                           // shaking a window back and forth this fast (pixels a second at 100%) knocks its tree off
         // back to front; at the same depth, the pine tree's snow before the floor's (which covers its trunk)
+        static readonly Comparison<PineTree> TreesBackToFront = (a, b) => b.Z.CompareTo(a.Z);
         static readonly Comparison<Surface> BackToFront = (a, b) => a.Z != b.Z ? b.Z.CompareTo(a.Z)
             : (a.Kind == SurfaceKind.Branch ? 0 : 1).CompareTo(b.Kind == SurfaceKind.Branch ? 0 : 1);
         const int MaxClumps = 3500;
@@ -84,7 +89,9 @@ namespace Mundaiis
         public readonly List<Tossed> Tossed = new List<Tossed>();
         public readonly HashSet<IntPtr> OwnWindows = new HashSet<IntPtr>();
         public Flake[] Flakes = new Flake[0];
-        public PineTree Tree;                 // on the main screen's desktop
+        public PineTree Tree;                 // on the main screen's floor
+        public readonly List<PineTree> Trees = new List<PineTree>();         // every pine tree to draw, back to front
+        readonly List<PineTree> windowTrees = new List<PineTree>();          // the ones sprouted on windows
         public double Time;
         public int Frame;
         public bool Animating;
@@ -135,7 +142,10 @@ namespace Mundaiis
             foreach (Surface s in windowSurfaces.Values) s.Dead = true;
             foreach (Surface s in floors) s.Dead = true;
             if (Tree != null) foreach (Surface s in Tree.Tiers) s.Dead = true;
+            foreach (PineTree t in windowTrees) foreach (Surface s in t.Tiers) s.Dead = true;
             Tree = null;
+            windowTrees.Clear();
+            Trees.Clear();
             windowSurfaces.Clear();
             floors.Clear();
             Surfaces.Clear();
@@ -260,7 +270,7 @@ namespace Mundaiis
             Reconcile(dt);
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
             if (PointerHitsFlakes) pointer.Update(Displays); else pointer.Active = false;
-            UpdateTree();
+            UpdateTrees(dt);
             UpdateFlakes(dt);
             UpdateClumps(dt);
             UpdatePiles(dt);
@@ -269,7 +279,7 @@ namespace Mundaiis
             for (int i = 0; i < Surfaces.Count; i++) Surfaces[i].RenderDirty();
 
             Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0
-                        || Shovelers.Count > 0 || Tossed.Count > 0 || (Tree != null && Tree.Sway != 0f);
+                        || Shovelers.Count > 0 || Tossed.Count > 0 || TreesBusy();
             long sig = 17;
             foreach (Surface s in Surfaces)
             {
@@ -282,10 +292,10 @@ namespace Mundaiis
                 sig = sig * 31 + o.Rect.Left; sig = sig * 31 + o.Rect.Top;
                 sig = sig * 31 + o.Rect.Right; sig = sig * 31 + o.Rect.Bottom;
             }
-            if (Tree != null && Tree.Shown)
+            foreach (PineTree t in Trees)
             {
-                sig = sig * 31 + Tree.Left; sig = sig * 31 + Tree.Top; sig = sig * 31 + Tree.Z;
-                sig = sig * 31 + (long)Math.Round(Tree.Sway * 8f);
+                sig = sig * 31 + t.Left; sig = sig * 31 + t.Top; sig = sig * 31 + t.Z;
+                sig = sig * 31 + (long)Math.Round(t.Sway * 8f); sig = sig * 31 + (long)Math.Round(t.Size * 64f);
             }
             Signature = sig;
         }
@@ -506,6 +516,10 @@ namespace Mundaiis
                     foreach (Surface s in Tree.Tiers) Surfaces.Add(s);
                 }
             }
+            Trees.Clear();
+            if (Tree != null && Tree.Shown) Trees.Add(Tree);
+            ReconcileWindowTrees();
+            Trees.Sort(TreesBackToFront);
             Surfaces.Sort(BackToFront);
         }
 
@@ -522,10 +536,13 @@ namespace Mundaiis
         {
             float step = Math.Max(dt, 0.004f);
             float dx = r.Left - s.Left, dy = r.Top - s.Top;
+            foreach (PineTree t in windowTrees) if (t.Host == s) t.BaseX += dx;      // its tree comes along
             float dist = (float)Math.Sqrt(dx * dx + dy * dy);
             float speed = dist / step / s.Scale;                  // logical pixels per second
             float f = dist > 400f * s.Scale ? 1f : MathX.Clamp((speed - 160f) / 1600f, 0f, 0.35f);
             if (f > 0f && s.HasSnow) Release(s, f, dx / step * 0.35f, Math.Min(0f, dy / step) * 0.25f);
+            foreach (PineTree t in windowTrees)
+                if (t.Host == s && t.Standing) Jolt(t, f, dx / step, dy / step, dist > 400f * s.Scale);
             s.Left = r.Left;
             s.Right = r.Right;
             s.Top = r.Top;
@@ -594,7 +611,7 @@ namespace Mundaiis
         public void ShakeAll()
         {
             foreach (Surface s in Surfaces) if (s.HasSnow) Release(s, 1f, 0f, -30f * s.Scale);
-            if (Tree != null && Tree.Shown) Tree.Shake(Time, 1f, rnd.Next(2) == 0 ? 1f : -1f);
+            foreach (PineTree t in Trees) if (t.Standing) t.Shake(Time, 1f, rnd.Next(2) == 0 ? 1f : -1f);
         }
 
         void CheckFullscreen()
@@ -918,40 +935,135 @@ namespace Mundaiis
             }
         }
 
-        // ------------------------------------------------------------------ the pine tree
+        // ------------------------------------------------------------------ the pine trees
 
-        /// A quick swipe of the pointer through the tree sets it swaying and shakes its snow off.
-        void UpdateTree()
+        /// The pine trees on windows: now and then a snowy window sprouts one; a tree whose window has gone
+        /// (or no longer stands under it) falls and shrinks away; the rest stand where their windows are.
+        void ReconcileWindowTrees()
         {
-            PineTree t = Tree;
-            if (t == null || !t.Shown) return;
-            if (pointer.Active && Time - t.LastShake > 0.3)
+            bool wanted = Settings.Tree && Settings.WindowTrees;
+            if (wanted) SproutTrees();
+            for (int i = windowTrees.Count - 1; i >= 0; i--)
             {
-                float speed = (float)Math.Sqrt(pointer.VX * pointer.VX + pointer.VY * pointer.VY) / t.Scale;
-                float ax = pointer.LastMidX, ay = pointer.LastMidY, bx = pointer.MidX, by = pointer.MidY;
-                if (speed > TreeShakeSpeed && t.Near(ax, ay, bx, by))
+                PineTree t = windowTrees[i];
+                if (t.Gone) { windowTrees.RemoveAt(i); continue; }
+                if (!t.Falling)
                 {
+                    Surface h = t.Host;
+                    if (!wanted || h.Dead || t.Cartoon != Settings.CartoonTree || t.BaseX < h.Left || t.BaseX >= h.Right)
+                        DropTree(t);
+                    else
+                    {
+                        t.Place();
+                        if (t.Standing) foreach (Surface s in t.Tiers) Surfaces.Add(s);
+                    }
+                }
+                Trees.Add(t);
+            }
+        }
+
+        /// Every WindowTreeEvery seconds each window gets its chance to sprout a tree: if it has none yet,
+        /// has some snow on top, and has room for one (the whole tree on its top edge, the screen above it,
+        /// and no window in front where it would stand).
+        void SproutTrees()
+        {
+            foreach (Surface s in windowSurfaces.Values)
+            {
+                if (s.TreeRoll < 0) { s.TreeRoll = Time + WindowTreeEvery; continue; }
+                if (Time < s.TreeRoll) continue;
+                s.TreeRoll = Time + WindowTreeEvery;
+                if (R01() >= WindowTreeChance || HasTree(s) || s.TotalSnow() < WindowTreeSnow * s.Scale * s.W) continue;
+                Display d = DisplayAt(s.Left + s.W / 2, s.Top);
+                if (d == null) continue;
+                var t = new PineTree(d, rnd, Settings.CartoonTree, s, 0f, Time);
+                float margin = t.W * 0.5f + 12f * s.Scale;
+                if (s.W < 2f * margin || s.Top - t.H < d.Bounds.Top) continue;
+                for (int tries = 0; tries < 6; tries++)
+                {
+                    float x = s.Left + margin + R01() * (s.W - 2f * margin);
+                    if (IsCovered((int)x, s.Top - 2, s.Z) || IsCovered((int)x, s.Top - t.H / 2, s.Z)) continue;
+                    t.BaseX = x;
+                    t.Place();
+                    windowTrees.Add(t);
+                    break;
+                }
+            }
+        }
+
+        bool HasTree(Surface s)
+        {
+            foreach (PineTree t in windowTrees) if (t.Host == s && !t.Falling) return true;
+            return false;
+        }
+
+        /// A window's tree loses its footing: its snow drops off, and it falls, shrinking away.
+        void DropTree(PineTree t) { DropTree(t, 0f, 0f); }
+
+        /// ...flung this way (pixels a second) when its window knocked it off.
+        void DropTree(PineTree t, float vx, float vy)
+        {
+            foreach (Surface s in t.Tiers) if (s.HasSnow) Release(s, 1f, vx * 0.5f, Math.Min(0f, vy) * 0.5f);
+            t.Fall(Time, vx, vy);
+        }
+
+        /// Its window moved at (vx, vy) pixels a second (or jumped somewhere else): the tree sheds its snow
+        /// as fast as the window does (share f), and sways, lagging behind. Shaken hard, quickly back and
+        /// forth (it turns round twice), the window throws it off; it goes when the window jumps, too.
+        void Jolt(PineTree t, float f, float vx, float vy, bool jump)
+        {
+            if (jump) { DropTree(t); return; }
+            if (f > 0f)
+                foreach (Surface s in t.Tiers) if (s.HasSnow) Release(s, f, vx * 0.35f, Math.Min(0f, vy) * 0.25f);
+            float speed = (float)Math.Sqrt(vx * vx + vy * vy) / t.Scale;
+            if (speed > 160f && Time - t.LastShake > 0.25)
+                t.Shake(Time, MathX.Clamp(speed / 1500f, 0.2f, 1f), vx > 0f ? -1f : 1f);
+            if (speed < TreeKnockSpeed) return;
+            bool turned = Time - t.LastJolt < 0.35 && vx * t.JoltVX + vy * t.JoltVY < 0f;
+            t.Turns = (Time - t.LastJolt < 0.6 ? t.Turns : 0) + (turned ? 1 : 0);
+            t.JoltVX = vx;
+            t.JoltVY = vy;
+            t.LastJolt = Time;
+            if (t.Turns >= 2) DropTree(t, vx * 0.6f, Math.Min(0f, vy) * 0.6f - 150f * t.Scale);   // off it flies, with a hop
+        }
+
+        bool TreesBusy()
+        {
+            foreach (PineTree t in Trees) if (t.Busy) return true;
+            return false;
+        }
+
+        /// Grows and drops the trees, and shakes any that a quick swipe of the pointer runs into: it sways,
+        /// and its snow comes off.
+        void UpdateTrees(float dt)
+        {
+            foreach (PineTree t in Trees) t.Animate(Time, dt);
+            if (pointer.Active)
+            {
+                float speed = (float)Math.Sqrt(pointer.VX * pointer.VX + pointer.VY * pointer.VY);
+                float ax = pointer.LastMidX, ay = pointer.LastMidY, bx = pointer.MidX, by = pointer.MidY;
+                float len = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+                foreach (PineTree t in Trees)
+                {
+                    if (!t.Standing || Time - t.LastShake <= 0.3 || speed / t.Scale <= TreeShakeSpeed || !t.Near(ax, ay, bx, by)) continue;
                     // follow the middle of the pointer's outline along its move, up to where it meets the tree
-                    float len = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
                     int n = Math.Min(64, 1 + (int)(len / (3f * t.Scale)));
                     for (int k = 0; k <= n; k++)
                     {
                         float x = ax + (bx - ax) * k / n, y = ay + (by - ay) * k / n;
                         int part = t.PartAt(x, y);
                         if (part < 0 || IsCovered((int)x, (int)y, t.Z)) continue;
-                        ShakeTree(part, speed, y);
+                        ShakeTree(t, part, speed / t.Scale, y);
                         break;
                     }
                 }
             }
-            t.UpdateSway(Time);
+            foreach (PineTree t in Trees) t.UpdateSway(Time);
         }
 
-        /// The pointer ran into the tree at this speed (part: the layer of branches it hit, or the trunk;
+        /// The pointer ran into tree t at this speed (part: the layer of branches it hit, or the trunk;
         /// y: how high): the branches it hit lose the most snow, the ones next to them some, the rest a little.
-        void ShakeTree(int part, float speed, float y)
+        void ShakeTree(PineTree t, int part, float speed, float y)
         {
-            PineTree t = Tree;
             float strength = MathX.Clamp(0.35f + (speed - TreeShakeSpeed) / 2000f, 0.35f, 1f);
             t.Shake(Time, strength, pointer.VX >= 0f ? 1f : -1f);
             for (int i = 0; i < t.Tiers.Length; i++)
