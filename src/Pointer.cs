@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Mundaiis
@@ -28,14 +29,20 @@ namespace Mundaiis
         float boxL, boxT, boxR, boxB;          // all the screen the map passed over during the move
         int steps;                             // how finely the move is checked
         bool seen;                             // it was showing a frame ago
+        long lastLook;                         // when it was looked at last (Stopwatch ticks)
         float systemScale;
 
         public bool Active;                    // showing, over a screen with snow on it
         public float VX, VY;                   // how fast it moves (screen pixels per second)
         public float MidX, MidY;               // the middle of its outline now (screen pixels)
+        public float HitWhen;                  // the latest touch: when during the move (0 at its start, 1 now)...
+        public float HitNX, HitNY;             // ...and which way the outline faced there (an arrow of length 1, pointing out)
 
-        public void Update(float dt, List<Display> displays)
+        public void Update(List<Display> displays)
         {
+            long now = Stopwatch.GetTimestamp();
+            float elapsed = (float)((now - lastLook) / (double)Stopwatch.Frequency);
+            lastLook = now;
             Active = false;
             var ci = new CURSORINFO();
             ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
@@ -53,18 +60,22 @@ namespace Mundaiis
             if (shape == null) { seen = false; return; }          // a blank picture: the pointer is hidden
             if (systemScale <= 0f) systemScale = SystemScale(displays);
             k = d.Scale / systemScale;     // pictures are made for the main screen; Windows resizes them to suit each screen
+            Follow(ci.ptScreenPos.X, ci.ptScreenPos.Y, elapsed, d.Scale);
+        }
 
-            float px = ci.ptScreenPos.X, py = ci.ptScreenPos.Y;
-            x0 = seen ? x1 : px;
-            y0 = seen ? y1 : py;
+        /// The hot spot is at (px, py) now, and was where it was last seen `elapsed` seconds ago.
+        void Follow(float px, float py, float elapsed, float scale)
+        {
+            bool moved = seen && elapsed < 0.1f;   // after a long gap there's no telling which way it went
+            x0 = moved ? x1 : px;
+            y0 = moved ? y1 : py;
             x1 = px;
             y1 = py;
             float dx = x1 - x0, dy = y1 - y0, dist = (float)Math.Sqrt(dx * dx + dy * dy);
-            if (dist > 800f * d.Scale) { x0 = x1; y0 = y1; dx = 0f; dy = 0f; dist = 0f; }   // a jump, not a swipe
-            VX = dt > 0f ? dx / dt : 0f;
-            VY = dt > 0f ? dy / dt : 0f;
-            float speed = (float)Math.Sqrt(VX * VX + VY * VY), most = 1500f * d.Scale;
-            if (speed > most) { VX *= most / speed; VY *= most / speed; }
+            if (dist > 800f * scale) { x0 = x1; y0 = y1; dx = 0f; dy = 0f; dist = 0f; }   // a jump, not a swipe
+            float time = Math.Max(elapsed, 0.004f);
+            VX = dx / time;
+            VY = dy / time;
             steps = Math.Min(64, (int)Math.Ceiling(dist / 2f));
             boxL = Math.Min(x0, x1) + shape.Left * k;
             boxT = Math.Min(y0, y1) + shape.Top * k;
@@ -76,7 +87,8 @@ namespace Mundaiis
             Active = true;
         }
 
-        /// Whether a flake of radius r at (x, y) touches the pointer anywhere along its latest move.
+        /// Whether a flake of radius r at (x, y) touches the pointer anywhere along its latest move. If it
+        /// does, HitWhen, HitNX and HitNY say when and where.
         public bool Touches(float x, float y, float r)
         {
             if (!Active || x < boxL || x >= boxR || y < boxT || y >= boxB) return false;
@@ -88,9 +100,32 @@ namespace Mundaiis
                 float u = (x - x0 - (x1 - x0) * t) / k - s.Left;
                 float v = (y - y0 - (y1 - y0) * t) / k - s.Top;
                 if (u < 0f || v < 0f || u >= s.W || v >= s.H) continue;
-                if (s.Dist[(int)v * s.W + (int)u] <= reach) return true;
+                int cu = (int)u, cv = (int)v;
+                if (s.Dist[cv * s.W + cu] > reach) continue;
+                HitWhen = t;
+                Facing(s, cu, cv);
+                return true;
             }
             return false;
+        }
+
+        /// Which way the outline faces next to map spot (cu, cv): the way the distances from it grow. Deep
+        /// inside the outline they don't; there it faces the way it is moving.
+        void Facing(Shape s, int cu, int cv)
+        {
+            int row = cv * s.W;
+            float gx = s.Dist[row + Math.Min(cu + 1, s.W - 1)] - s.Dist[row + Math.Max(cu - 1, 0)];
+            float gy = s.Dist[Math.Min(cv + 1, s.H - 1) * s.W + cu] - s.Dist[Math.Max(cv - 1, 0) * s.W + cu];
+            float len = (float)Math.Sqrt(gx * gx + gy * gy);
+            if (len < 0.01f)
+            {
+                gx = VX;
+                gy = VY;
+                len = (float)Math.Sqrt(gx * gx + gy * gy);
+                if (len < 0.01f) { gx = 0f; gy = -1f; len = 1f; }
+            }
+            HitNX = gx / len;
+            HitNY = gy / len;
         }
 
         /// Reads a pointer picture and maps how far each spot around it is from its outline. Null if

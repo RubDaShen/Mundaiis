@@ -39,6 +39,8 @@ namespace Mundaiis
         public float Ox, Oy, R2;  // a second, smaller lump stuck to it, so it isn't a perfect ball
         public Surface Source;    // the ledge it fell off (it never lands back there)
         public float Alpha = 0.97f;   // how solid it looks (a bit knocked off a flake keeps the flake's look)
+        public float PushX, PushY;    // a shove from the mouse pointer, which the air soon takes away
+        public float Lag;             // it broke off partway through a frame: the part of the frame already gone
     }
 
     internal struct Sparkle
@@ -64,7 +66,8 @@ namespace Mundaiis
         static readonly float[] WindAmp = { 7f, 24f, 52f };                          // wind strength for each Wind setting: Calm, Breezy, Gusty
         const float ShrinkMin = 1f, ShrinkMax = 2.5f;                                // lowering Snowfall: each extra flake shrinks away within this many seconds
         static readonly bool PointerHitsFlakes = true;                               // flakes that touch the mouse pointer break and drop (false: they pass through)
-        const float PointerFling = 0.5f;                                             // ...and pick up this much of its speed when it swipes through them
+        const float PointerFling = 1.25f;                                            // ...and a moving pointer bats them away: hit head-on, a bit leaves at this many times its speed
+        const float PointerFlingReach = 120f;                                        // ...then the air slows it down fast: the bigger this, the farther it flies
         static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
         const int MaxClumps = 3500;
 
@@ -249,7 +252,7 @@ namespace Mundaiis
             TrackWindows();
             Reconcile(dt);
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
-            if (PointerHitsFlakes) pointer.Update(dt, Displays); else pointer.Active = false;
+            if (PointerHitsFlakes) pointer.Update(Displays); else pointer.Active = false;
             UpdateFlakes(dt);
             UpdateClumps(dt);
             UpdatePiles(dt);
@@ -619,7 +622,7 @@ namespace Mundaiis
                 float nx = f.X + vx * dt, ny = f.Y + vy * dt;
                 if (pointer.Touches(nx, ny, f.R))
                 {
-                    Knock(f, nx, ny, vx, vy, accum);
+                    Knock(f, nx, ny, vx, accum, dt);
                     if (Recycle(ref f, paused)) gone++;
                     Flakes[i] = f;
                     continue;
@@ -665,10 +668,10 @@ namespace Mundaiis
             return false;
         }
 
-        /// A flake ran into the mouse pointer: it breaks into a bit of snow that stops there and drops off
-        /// the nearer side, like snow off the end of a ledge, flung along if the pointer is swiping. The
-        /// bit holds as much snow as the flake would have left on a ledge.
-        void Knock(Flake f, float x, float y, float vx, float vy, float accum)
+        /// A flake ran into the mouse pointer: it breaks into a bit of snow. On a still pointer the bit stops
+        /// and drops off the nearer side, like snow off the end of a ledge; a moving pointer bats it away, as
+        /// hard as its outline came at it. The bit holds as much snow as the flake would have left on a ledge.
+        void Knock(Flake f, float x, float y, float vx, float accum, float dt)
         {
             if (Clumps.Count >= MaxClumps) return;
             float sc = Displays[f.Home].Scale;
@@ -680,8 +683,16 @@ namespace Mundaiis
             c.Y = y;
             float dx = x - pointer.MidX;
             float side = Math.Abs(dx) > 0.5f ? Math.Sign(dx) : (R01() < 0.5f ? -1f : 1f);
-            c.VX = side * (15f + 30f * R01()) * sc + vx * 0.5f + pointer.VX * PointerFling;
-            c.VY = -R01() * 20f * sc + pointer.VY * PointerFling;
+            c.VX = side * (15f + 30f * R01()) * sc + vx * 0.5f;
+            c.VY = -R01() * 20f * sc;
+            // the bat: straight out from the outline where it hit, as hard as the outline came at it, and
+            // dragged a little way along by the rest of the pointer's move
+            float nx = pointer.HitNX, ny = pointer.HitNY;
+            float into = pointer.VX * nx + pointer.VY * ny;
+            float bat = Math.Max(0f, into) * PointerFling * (0.8f + 0.4f * R01());
+            c.PushX = bat * nx + 0.3f * (pointer.VX - into * nx);
+            c.PushY = bat * ny + 0.3f * (pointer.VY - into * ny);
+            c.Lag = pointer.HitWhen * dt;
             Clumps.Add(c);
         }
 
@@ -762,10 +773,26 @@ namespace Mundaiis
             for (int i = Clumps.Count - 1; i >= 0; i--)
             {
                 Clump c = Clumps[i];
-                c.VY = Math.Min(c.VY + 980f * c.Scale * dt, 520f * c.Scale);
-                c.VX *= 1f - Math.Min(1f, 1.4f * dt);
-                float nx = c.X + c.VX * dt, ny = c.Y + c.VY * dt;
-                Surface hit = c.VY > 0f ? FindLanding(nx, c.Y + c.R * 0.5f, ny + c.R * 0.5f, c.Source) : null;
+                float step = dt - c.Lag;            // one that broke off partway through this frame moves for the rest of it
+                c.Lag = 0f;
+                c.VY = Math.Min(c.VY + 980f * c.Scale * step, 520f * c.Scale);
+                c.VX *= 1f - Math.Min(1f, 1.4f * step);
+                float nx = c.X + c.VX * step, ny = c.Y + c.VY * step;
+                if (c.PushX != 0f || c.PushY != 0f)
+                {
+                    // batted by the pointer: the air takes that speed away, the faster it goes the harder
+                    float push = (float)Math.Sqrt(c.PushX * c.PushX + c.PushY * c.PushY);
+                    float reach = PointerFlingReach * c.Scale;
+                    float slow = 1f + push * step / reach;
+                    float went = reach * (float)Math.Log(slow) / push;     // how far it gets this frame, per unit of push
+                    nx += c.PushX * went;
+                    ny += c.PushY * went;
+                    float keep = (1f - Math.Min(1f, 1.4f * step)) / slow;
+                    c.PushX *= keep;
+                    c.PushY *= keep;
+                    if (push * keep < 2f * c.Scale) { c.PushX = 0f; c.PushY = 0f; }
+                }
+                Surface hit = ny > c.Y ? FindLanding(nx, c.Y + c.R * 0.5f, ny + c.R * 0.5f, c.Source) : null;
                 bool remove;
                 if (hit != null)
                 {

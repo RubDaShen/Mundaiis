@@ -3,7 +3,8 @@
 Snow falls across your Windows desktop. It piles up in soft drifts on the top edges of your
 windows, on the taskbar and on the Quick Settings panel (Win+A). Move a window quickly and the
 snow tumbles off; close or minimise it and its snow drops onto whatever is below. Flakes that hit
-the mouse pointer break and drop off it, and a quick swipe through the snowfall flings them away.
+the mouse pointer break and drop off it, and swiping through the snowfall bats them away as fast
+as the pointer is moving.
 
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
