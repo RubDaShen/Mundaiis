@@ -274,8 +274,8 @@ namespace Mundaiis
             for (int i = 0; i < w.Clumps.Count; i++)
             {
                 Clump c = w.Clumps[i];
-                if (c.R2 > 0f) Sprite(c.X + c.Ox, c.Y + c.Oy, c.R2, 0.97f, ox, oy, b);
-                Sprite(c.X, c.Y, c.R, 0.97f, ox, oy, b);
+                if (c.R2 > 0f) Sprite(c.X + c.Ox, c.Y + c.Oy, c.R2, c.Alpha, ox, oy, b);
+                Sprite(c.X, c.Y, c.R, c.Alpha, ox, oy, b);
             }
 
             // 5. snowflakes, far to near

@@ -2,7 +2,8 @@
 
 Snow falls across your Windows desktop. It piles up in soft drifts on the top edges of your
 windows, on the taskbar and on the Quick Settings panel (Win+A). Move a window quickly and the
-snow tumbles off; close or minimise it and its snow drops onto whatever is below.
+snow tumbles off; close or minimise it and its snow drops onto whatever is below. Flakes that hit
+the mouse pointer break and drop off it, and a quick swipe through the snowfall flings them away.
 
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
@@ -49,6 +50,7 @@ typically uses well under 1% of the CPU.
 | `src/World.cs` | Flakes, finding windows, landing, shaking snow off |
 | `src/Surface.cs` | One snow pile: drift shape, smoothing, drawing the pile |
 | `src/Shoveler.cs` | The snow shoveler: its skeleton, poses and shovelling |
+| `src/Pointer.cs` | The mouse pointer's outline, which snowflakes bump into |
 | `src/Overlay.cs` | The transparent click-through window and Direct2D drawing |
 | `src/Art.cs` | Snowflake sprites and the icon |
 | `src/Native.cs`, `src/Direct2D.cs` | Windows and Direct2D interop |

@@ -38,6 +38,7 @@ namespace Mundaiis
         public float X, Y, VX, VY, R, Scale;
         public float Ox, Oy, R2;  // a second, smaller lump stuck to it, so it isn't a perfect ball
         public Surface Source;    // the ledge it fell off (it never lands back there)
+        public float Alpha = 0.97f;   // how solid it looks (a bit knocked off a flake keeps the flake's look)
     }
 
     internal struct Sparkle
@@ -62,6 +63,8 @@ namespace Mundaiis
         const float PileRate = 0.5f;                                                 // ...times this, on every setting (0.5 = half)
         static readonly float[] WindAmp = { 7f, 24f, 52f };                          // wind strength for each Wind setting: Calm, Breezy, Gusty
         const float ShrinkMin = 1f, ShrinkMax = 2.5f;                                // lowering Snowfall: each extra flake shrinks away within this many seconds
+        static readonly bool PointerHitsFlakes = true;                               // flakes that touch the mouse pointer break and drop (false: they pass through)
+        const float PointerFling = 0.5f;                                             // ...and pick up this much of its speed when it swipes through them
         static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
         const int MaxClumps = 3500;
 
@@ -87,6 +90,7 @@ namespace Mundaiis
         readonly List<IntPtr> scratch = new List<IntPtr>();
         readonly EnumWindowsProc enumProc;
         readonly Random rnd = new Random();
+        readonly Pointer pointer = new Pointer();
         List<RECT> pieces = new List<RECT>(), piecesTmp = new List<RECT>();
         readonly float windP1, windP2, windP3, windDir;
         double nextFullscreenCheck, nextShovelCheck;
@@ -245,6 +249,7 @@ namespace Mundaiis
             TrackWindows();
             Reconcile(dt);
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
+            if (PointerHitsFlakes) pointer.Update(dt, Displays); else pointer.Active = false;
             UpdateFlakes(dt);
             UpdateClumps(dt);
             UpdatePiles(dt);
@@ -612,6 +617,13 @@ namespace Mundaiis
                 float vx = Wind(f.Y) * (0.35f + 0.65f * f.Depth) + f.SwayAmp * f.SwayFreq * (float)Math.Cos(f.Phase);
                 float vy = f.Speed * (1f + 0.12f * (float)Math.Sin(f.Phase * 0.7f + f.Depth * 9f));
                 float nx = f.X + vx * dt, ny = f.Y + vy * dt;
+                if (pointer.Touches(nx, ny, f.R))
+                {
+                    Knock(f, nx, ny, vx, vy, accum);
+                    if (Recycle(ref f, paused)) gone++;
+                    Flakes[i] = f;
+                    continue;
+                }
                 float foot = f.R * 0.6f;
                 Surface hit = FindLanding(nx, f.Y + foot, ny + foot, null);
                 if (hit != null)
@@ -651,6 +663,26 @@ namespace Mundaiis
             if (f.ShrinkTime > 0f) { f.Shrunk = f.ShrinkTime; return true; }
             if (paused) f.Resting = true; else Spawn(ref f, false);
             return false;
+        }
+
+        /// A flake ran into the mouse pointer: it breaks into a bit of snow that stops there and drops off
+        /// the nearer side, like snow off the end of a ledge, flung along if the pointer is swiping. The
+        /// bit holds as much snow as the flake would have left on a ledge.
+        void Knock(Flake f, float x, float y, float vx, float vy, float accum)
+        {
+            if (Clumps.Count >= MaxClumps) return;
+            float sc = Displays[f.Home].Scale;
+            var c = new Clump();
+            c.Scale = sc;
+            c.R = f.R * (float)Math.Sqrt(accum / 0.9f);    // landed, a clump leaves 0.9 of its own area
+            c.Alpha = f.Alpha;
+            c.X = x;
+            c.Y = y;
+            float dx = x - pointer.MidX;
+            float side = Math.Abs(dx) > 0.5f ? Math.Sign(dx) : (R01() < 0.5f ? -1f : 1f);
+            c.VX = side * (15f + 30f * R01()) * sc + vx * 0.5f + pointer.VX * PointerFling;
+            c.VY = -R01() * 20f * sc + pointer.VY * PointerFling;
+            Clumps.Add(c);
         }
 
         /// Takes out the flakes that have finished shrinking away, keeping the rest in far-to-near order.
