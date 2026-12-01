@@ -2,10 +2,11 @@ using System;
 
 namespace Mundaiis
 {
-    internal enum SurfaceKind { Window, Ground }
+    internal enum SurfaceKind { Window, Ground, Branch }
 
-    /// A ledge that collects snow: the top edge of a window, or a screen's floor (the top of its
-    /// taskbar, or its bottom edge when there is no taskbar or the taskbar has hidden itself).
+    /// A ledge that collects snow: the top edge of a window, a screen's floor (the top of its
+    /// taskbar, or its bottom edge when there is no taskbar or the taskbar has hidden itself), or
+    /// the upper side of a layer of the pine tree's branches.
     /// Snow is a height per pixel column. It is drawn on the CPU into a small strip bitmap
     /// (only the columns that changed), and the GPU just blits that strip each frame.
     internal sealed class Surface
@@ -25,7 +26,8 @@ namespace Mundaiis
         public float[] H;                     // snow height per column, in pixels
         public float[] Cap;                   // how high each column may grow
         public float[] Hill;                  // 0..1, where drifts like to form
-        public int[] BaseOff;                 // the line dips at rounded window corners
+        public int[] BaseOff;                 // the line dips at rounded window corners, and slopes down a branch
+        public float DrawDX;                  // drawn this far to the side (the pine tree's snow sways with it)
         public uint[] Pixels;                 // premultiplied BGRA, W x BH
         public int DirtyMin = int.MaxValue, DirtyMax = -1;
         public int UploadMin, UploadMax, Version;
@@ -40,20 +42,26 @@ namespace Mundaiis
         readonly float capBase;
         readonly int edgeZone;
         readonly int cornerR;
+        readonly int[] profile;               // a branch: how far below Top its upper side runs, column by column
 
-        public Surface(IntPtr hwnd, SurfaceKind kind, int left, int top, int right, float scale, int seed)
+        public Surface(IntPtr hwnd, SurfaceKind kind, int left, int top, int right, float scale, int seed,
+                       int[] profile = null, float cap = 0f)
         {
             Hwnd = hwnd;
             Kind = kind;
             Scale = scale;
             Seed = seed;
-            capBase = (kind == SurfaceKind.Window ? 19f : 17f) * scale;
+            this.profile = profile;
+            capBase = cap > 0f ? cap : (kind == SurfaceKind.Window ? 19f : kind == SurfaceKind.Branch ? 13f : 17f) * scale;
             CapPx = (int)Math.Ceiling(capBase);
             Pad = (int)Math.Ceiling(3f * scale) + 2;
             cornerR = kind == SurfaceKind.Window ? (int)Math.Round(8f * scale) : 0;
-            Drop = cornerR + 3;
+            int dip = cornerR;
+            if (profile != null) foreach (int v in profile) dip = Math.Max(dip, v);
+            Drop = dip + 3;
             BH = CapPx + Pad + Drop;
-            edgeZone = kind == SurfaceKind.Window ? Math.Max(3, (int)(10f * scale)) : 0;
+            edgeZone = kind == SurfaceKind.Window ? Math.Max(3, (int)(10f * scale))
+                     : kind == SurfaceKind.Branch ? Math.Max(3, (int)(5f * scale)) : 0;
             Top = top;
             Layout(left, right, null, 0);
         }
@@ -74,17 +82,19 @@ namespace Mundaiis
                 float n = Noise(i);
                 hill[i] = n;
                 float taper = 1f;
-                if (Kind == SurfaceKind.Window)
+                if (Kind != SurfaceKind.Ground)
                 {
                     float d = Math.Min(i, w - 1 - i) + 0.5f;
-                    taper = MathX.SmoothStep(0f, 10f * Scale, d);
+                    taper = MathX.SmoothStep(0f, Kind == SurfaceKind.Branch ? 1.5f * Scale : 10f * Scale, d);   // snow lies right out to a branch's tip
                     if (d < cornerR)
                     {
                         float q = cornerR - d;
                         baseOff[i] = (int)Math.Round(cornerR - Math.Sqrt(Math.Max(0f, cornerR * cornerR - q * q)));
                     }
                 }
-                cap[i] = capBase * (0.38f + 0.62f * n) * taper;
+                if (profile != null) baseOff[i] = profile[Math.Min(i, profile.Length - 1)];
+                float low = Kind == SurfaceKind.Branch ? 0.6f : 0.38f;      // snow on a branch lies more evenly
+                cap[i] = capBase * (low + (1f - low) * n) * taper;
                 if (oldH != null)
                 {
                     int j = left + i - oldLeft;
@@ -129,14 +139,22 @@ namespace Mundaiis
         public void Deposit(float x, float volume, float radius, double now)
         {
             int c = (int)Math.Floor(x) - Left;
-            int rk = Math.Max(3, (int)(radius * 2.2f + 2f * Scale));
+            bool branch = Kind == SurfaceKind.Branch;     // snow sticks to a branch where it lands: all of it, where there's room
+            int rk = branch ? Math.Max(1, (int)(radius * 1.1f)) : Math.Max(3, (int)(radius * 2.2f + 2f * Scale));
             float sum = 0f;
-            for (int j = -rk; j <= rk; j++) { float q = j / (rk + 1f); sum += 1f - q * q; }
             for (int j = -rk; j <= rk; j++)
             {
+                if (branch && !Room(c + j)) continue;
+                float q = j / (rk + 1f);
+                sum += 1f - q * q;
+            }
+            if (sum <= 0f) return;
+            for (int j = -rk; j <= rk; j++)
+            {
+                int i = c + j;
+                if (branch && !Room(i)) continue;
                 float q = j / (rk + 1f);
                 float amount = volume * (1f - q * q) / sum;
-                int i = c + j;
                 if (i < 0) { SpillL += amount; continue; }
                 if (i >= W) { SpillR += amount; continue; }
                 H[i] += amount * (0.45f + 0.8f * Hill[i]);
@@ -146,11 +164,13 @@ namespace Mundaiis
             ActiveUntil = now + 4.0;
         }
 
+        bool Room(int i) { return i >= 0 && i < W && Cap[i] > 0f; }
+
         void Overflow(int i)
         {
             float extra = H[i] - Cap[i];
             H[i] = Cap[i];
-            if (Kind != SurfaceKind.Window) return;           // taskbar / screen bottom: it just packs down
+            if (Kind == SurfaceKind.Ground) return;           // taskbar / screen bottom: it just packs down
             if (i < edgeZone) SpillL += extra;
             else if (i >= W - edgeZone) SpillR += extra;
         }
@@ -159,15 +179,16 @@ namespace Mundaiis
         /// bumps left by single flakes, while the big rolling hills (from Hill/Cap) survive.
         public void Smooth(float k)
         {
-            if (W < 3) return;
+            if (W < 3 || Kind == SurfaceKind.Branch) return;     // snow sticks to a branch: it doesn't flow along it
             int lo = int.MaxValue, hi = -1;
             float prev = H[0];
             for (int i = 1; i < W - 1; i++)
             {
                 float cur = H[i];
                 float next = H[i + 1];
-                float left = i == Barrier ? cur : prev;
-                float right = i + 1 == Barrier ? cur : next;
+                if (Cap[i] <= 0f) { prev = cur; continue; }        // no room for snow here (under a higher branch): a wall
+                float left = i == Barrier || Cap[i - 1] <= 0f ? cur : prev;
+                float right = i + 1 == Barrier || Cap[i + 1] <= 0f ? cur : next;
                 float delta = k * (left - 2f * cur + right);
                 prev = cur;
                 if (delta > -0.004f && delta < 0.004f) continue;
@@ -186,6 +207,7 @@ namespace Mundaiis
             for (int k = 0; k < n; k++)
             {
                 int i = forward ? k : n - 1 - k;
+                if (Cap[i] <= 0f || Cap[i + 1] <= 0f) continue;   // it doesn't slump into a spot with no room for it
                 float maxSlope = i + 1 == Barrier ? Math.Max(MaxSlope, BarrierStep) : MaxSlope;
                 float d = H[i] - H[i + 1];
                 if (d > maxSlope)

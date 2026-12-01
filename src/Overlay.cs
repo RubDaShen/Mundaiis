@@ -24,6 +24,9 @@ namespace Mundaiis
         ID2D1Bitmap atlasBitmap;
         IntPtr atlasPtr;
         IntPtr figureBrush;                  // the shoveler: one flat colour, no shading
+        PineTree treeOf;                     // the tree whose picture treeBitmap holds
+        ID2D1Bitmap treeBitmap;
+        IntPtr treePtr;
         bool visible = true, revealed;
         double retryAt;
 
@@ -145,6 +148,7 @@ namespace Mundaiis
 
         void ReleaseDevice()
         {
+            FreeTree();
             foreach (PileTexture t in textures.Values) FreeTexture(t);
             textures.Clear();
             if (atlasPtr != IntPtr.Zero) { Marshal.Release(atlasPtr); atlasPtr = IntPtr.Zero; }
@@ -217,22 +221,28 @@ namespace Mundaiis
             var clear = new D2D_COLOR_F();
             rt.Clear(ref clear);
 
-            // 1. snow piles, back-most first, with whatever is behind other windows cut away
+            // 1. snow piles, back-most first, with whatever is behind other windows cut away. The pine tree
+            //    goes in at the floor's depth: in front of the windows' snow, behind its own and the floor's.
             List<Surface> list = w.Surfaces;
+            bool treeDone = false;
             for (int k = 0; k < list.Count; k++)
             {
                 Surface s = list[k];
+                if (!treeDone && w.Tree != null && s.Z <= w.Tree.Z) { DrawTree(w, ox, oy, b); treeDone = true; }
                 if (!s.HasSnow) continue;
-                var pr = new RECT(s.Left, s.BitmapTop, s.Right, s.BitmapTop + s.BH);
+                float lean = s.DrawDX;                                     // the tree's snow sways with it
+                int reach = lean == 0f ? 0 : (int)Math.Ceiling(Math.Abs(lean));
+                var pr = new RECT(s.Left - reach, s.BitmapTop, s.Right + reach, s.BitmapTop + s.BH);
                 if (!pr.Intersects(b)) continue;
                 PileTexture t = TextureFor(s);
                 if (t == null) continue;
-                var dest = new D2D_RECT_F(pr.Left - ox, pr.Top - oy, pr.Right - ox, pr.Bottom - oy);
+                var dest = new D2D_RECT_F(s.Left + lean - ox, pr.Top - oy, s.Right + lean - ox, pr.Bottom - oy);
                 var src = new D2D_RECT_F(0f, 0f, s.W, s.BH);
+                int filter = lean == 0f ? D2D.INTERPOLATION_NEAREST : D2D.INTERPOLATION_LINEAR;
                 List<RECT> parts = w.VisiblePieces(pr, s.Z);
                 if (parts.Count == 1 && parts[0].SameAs(pr))
                 {
-                    rt.DrawBitmap(t.Ptr, ref dest, 1f, D2D.INTERPOLATION_NEAREST, ref src);
+                    rt.DrawBitmap(t.Ptr, ref dest, 1f, filter, ref src);
                     continue;
                 }
                 for (int p = 0; p < parts.Count; p++)
@@ -240,10 +250,12 @@ namespace Mundaiis
                     RECT q = parts[p];
                     var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
                     rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
-                    rt.DrawBitmap(t.Ptr, ref dest, 1f, D2D.INTERPOLATION_NEAREST, ref src);
+                    rt.DrawBitmap(t.Ptr, ref dest, 1f, filter, ref src);
                     rt.PopAxisAlignedClip();
                 }
             }
+
+            if (!treeDone) DrawTree(w, ox, oy, b);
 
             // 2. twinkles on the snow
             var sparkSrc = new D2D_RECT_F(atlas.SparkleX, 1, atlas.SparkleX + atlas.SparkleSize, 1 + atlas.SparkleSize);
@@ -251,7 +263,7 @@ namespace Mundaiis
             {
                 Sparkle sp = w.Sparkles[i];
                 Surface s = sp.S;
-                float x = s.Left + sp.Col + 0.5f;
+                float x = s.Left + sp.Col + 0.5f + s.DrawDX;
                 float y = s.Top + s.BaseOff[sp.Col] - s.H[sp.Col] + 0.6f * s.Scale;
                 if (x < b.Left || x > b.Right || y < b.Top || y > b.Bottom) continue;
                 if (w.IsCovered((int)x, (int)y - 1, s.Z)) continue;
@@ -312,6 +324,63 @@ namespace Mundaiis
             var d = new D2D_RECT_F(cx - half, cy - half, cx + half, cy + half);
             var src = new D2D_RECT_F(atlas.CellX[k], 1, atlas.CellX[k] + atlas.CellSize[k], 1 + atlas.CellSize[k]);
             rt.DrawBitmap(atlasPtr, ref d, alpha, D2D.INTERPOLATION_LINEAR, ref src);
+        }
+
+        /// The pine tree, with whatever windows stand in front of it cut away: in one piece, or while it
+        /// sways, in strips that lean further the higher up they are.
+        void DrawTree(World w, float ox, float oy, RECT b)
+        {
+            PineTree t = w.Tree;
+            if (t == null || !t.Shown) return;
+            int lean = (int)Math.Ceiling(Math.Abs(t.Sway)) + 1;
+            var r = new RECT(t.Left - lean, t.Top, t.Left + t.W + lean, t.Top + t.H);
+            if (!r.Intersects(b)) return;
+            if (treeOf != t)
+            {
+                FreeTree();
+                treeBitmap = CreateBitmap(t.Pixels, t.W, t.H);
+                if (treeBitmap == null) return;
+                treePtr = Marshal.GetComInterfaceForObject(treeBitmap, typeof(ID2D1Bitmap));
+                treeOf = t;
+            }
+            List<RECT> parts = w.VisiblePieces(r, t.Z);
+            bool whole = parts.Count == 1 && parts[0].SameAs(r);
+            int band = Math.Max(3, t.H / 16);
+            for (int p = 0; p < parts.Count; p++)
+            {
+                if (!whole)
+                {
+                    RECT q = parts[p];
+                    var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
+                    rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
+                }
+                if (t.Sway == 0f)
+                {
+                    var dest = new D2D_RECT_F(t.Left - ox, t.Top - oy, t.Left + t.W - ox, t.Top + t.H - oy);
+                    var src = new D2D_RECT_F(0f, 0f, t.W, t.H);
+                    rt.DrawBitmap(treePtr, ref dest, 1f, D2D.INTERPOLATION_NEAREST, ref src);
+                }
+                else
+                {
+                    for (int y0 = 0; y0 < t.H; y0 += band)
+                    {
+                        int y1 = Math.Min(t.H, y0 + band);
+                        float dx = t.SwayAt(t.Top + (y0 + y1) * 0.5f);
+                        var dest = new D2D_RECT_F(t.Left + dx - ox, t.Top + y0 - oy, t.Left + t.W + dx - ox, t.Top + y1 - oy);
+                        var src = new D2D_RECT_F(0f, y0, t.W, y1);
+                        rt.DrawBitmap(treePtr, ref dest, 1f, D2D.INTERPOLATION_LINEAR, ref src);
+                    }
+                }
+                if (!whole) rt.PopAxisAlignedClip();
+            }
+        }
+
+        void FreeTree()
+        {
+            if (treePtr != IntPtr.Zero) { Marshal.Release(treePtr); treePtr = IntPtr.Zero; }
+            D2D.Release(treeBitmap);
+            treeBitmap = null;
+            treeOf = null;
         }
 
         /// A stick figure: lines with round ends (a dot at each end) and a ring for the head.

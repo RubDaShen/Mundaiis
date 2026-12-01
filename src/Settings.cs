@@ -11,6 +11,8 @@ namespace Mundaiis
         public bool PileOnWindows = true;
         public bool PileOnTaskbar = true;
         public bool Shoveler = true;
+        public bool Tree = true;             // the pine tree at the bottom of the main screen...
+        public bool CartoonTree = true;      // ...drawn in the cartoon style (or the classic one)
         public bool HideInFullscreen = true;
         public bool HideFromCapture = false;
         public bool Paused = false;
@@ -42,6 +44,8 @@ namespace Mundaiis
                         case "PileOnWindows": s.PileOnWindows = val == "1"; break;
                         case "PileOnTaskbar": s.PileOnTaskbar = val == "1"; break;
                         case "Shoveler": s.Shoveler = val == "1"; break;
+                        case "Tree": s.Tree = val == "1"; break;
+                        case "CartoonTree": s.CartoonTree = val == "1"; break;
                         case "HideInFullscreen": s.HideInFullscreen = val == "1"; break;
                         case "HideFromCapture": s.HideFromCapture = val == "1"; break;
                         case "Paused": s.Paused = val == "1"; break;
@@ -65,6 +69,8 @@ namespace Mundaiis
                     "PileOnWindows=" + Flag(PileOnWindows),
                     "PileOnTaskbar=" + Flag(PileOnTaskbar),
                     "Shoveler=" + Flag(Shoveler),
+                    "Tree=" + Flag(Tree),
+                    "CartoonTree=" + Flag(CartoonTree),
                     "HideInFullscreen=" + Flag(HideInFullscreen),
                     "HideFromCapture=" + Flag(HideFromCapture),
                     "Paused=" + Flag(Paused),

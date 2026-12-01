@@ -34,7 +34,8 @@ namespace Mundaiis
 
         public bool Active;                    // showing, over a screen with snow on it
         public float VX, VY;                   // how fast it moves (screen pixels per second)
-        public float MidX, MidY;               // the middle of its outline now (screen pixels)
+        public float MidX, MidY;               // the middle of its outline now (screen pixels)...
+        public float LastMidX, LastMidY;       // ...and at the start of its latest move
         public float HitWhen;                  // the latest touch: when during the move (0 at its start, 1 now)...
         public float HitNX, HitNY;             // ...and which way the outline faced there (an arrow of length 1, pointing out)
 
@@ -83,6 +84,8 @@ namespace Mundaiis
             boxB = Math.Max(y0, y1) + (shape.Top + shape.H) * k;
             MidX = x1 + shape.MidX * k;
             MidY = y1 + shape.MidY * k;
+            LastMidX = x0 + shape.MidX * k;
+            LastMidY = y0 + shape.MidY * k;
             seen = true;
             Active = true;
         }

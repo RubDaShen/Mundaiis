@@ -65,7 +65,7 @@ namespace Mundaiis
         NotifyIcon tray;
         ContextMenuStrip menu;
         ToolStripMenuItem pauseItem, windowsItem, taskbarItem, shovelerItem, fullscreenItem, captureItem, startupItem;
-        ToolStripMenuItem[] densityItems, windItems;
+        ToolStripMenuItem[] densityItems, windItems, treeItems;
         volatile bool rebuild = true;
         volatile bool locked;
         bool exiting;
@@ -252,6 +252,20 @@ namespace Mundaiis
                 (s, e) => { settings.PileOnWindows = !settings.PileOnWindows; Changed(); });
             taskbarItem = new ToolStripMenuItem("Snow piles up on the taskbar", null,
                 (s, e) => { settings.PileOnTaskbar = !settings.PileOnTaskbar; Changed(); });
+            var tree = new ToolStripMenuItem("Pine tree");
+            string[] treeNames = { "Cartoon", "Classic", "None" };
+            treeItems = new ToolStripMenuItem[treeNames.Length];
+            for (int i = 0; i < treeNames.Length; i++)
+            {
+                int v = i;
+                treeItems[i] = new ToolStripMenuItem(treeNames[i], null, (s, e) =>
+                {
+                    settings.Tree = v < 2;
+                    if (v < 2) settings.CartoonTree = v == 0;
+                    Changed();
+                });
+                tree.DropDownItems.Add(treeItems[i]);
+            }
             fullscreenItem = new ToolStripMenuItem("Hide during full-screen apps", null,
                 (s, e) => { settings.HideInFullscreen = !settings.HideInFullscreen; Changed(); });
             captureItem = new ToolStripMenuItem("Hide from screenshots && screen sharing", null, (s, e) =>
@@ -264,6 +278,7 @@ namespace Mundaiis
                 (s, e) => { settings.Shoveler = !settings.Shoveler; Changed(); });
             menu.Items.Add(windowsItem);
             menu.Items.Add(taskbarItem);
+            menu.Items.Add(tree);
             menu.Items.Add(shovelerItem);
             menu.Items.Add(new ToolStripMenuItem("Call the snow shoveler now", null, (s, e) => world.CallShoveler()));
             menu.Items.Add(new ToolStripSeparator());
@@ -304,6 +319,9 @@ namespace Mundaiis
             for (int i = 0; i < windItems.Length; i++) windItems[i].Checked = settings.Wind == i;
             windowsItem.Checked = settings.PileOnWindows;
             taskbarItem.Checked = settings.PileOnTaskbar;
+            treeItems[0].Checked = settings.Tree && settings.CartoonTree;
+            treeItems[1].Checked = settings.Tree && !settings.CartoonTree;
+            treeItems[2].Checked = !settings.Tree;
             shovelerItem.Checked = settings.Shoveler;
             fullscreenItem.Checked = settings.HideInFullscreen;
             captureItem.Checked = settings.HideFromCapture;

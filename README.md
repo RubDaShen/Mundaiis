@@ -6,6 +6,11 @@ snow tumbles off; close or minimise it and its snow drops onto whatever is below
 the mouse pointer break and drop off it, and swiping through the snowfall bats them away as fast
 as the pointer is moving.
 
+A little pine tree stands at the bottom of your main screen near the right corner, in front of your
+windows like the snow along the bottom (and riding up with it when a hidden taskbar pops out). Snow
+settles on its branches and slides off their tips onto the branches below. Swipe the mouse pointer
+through it and it sways and shakes its snow off.
+
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
 with it.
@@ -28,6 +33,7 @@ Works on Windows 10 and 11.
   - Snowfall: Light, Moderate, Heavy, Blizzard
   - Wind: Calm, Breezy, Gusty
   - Snow piles up on windows / on the taskbar
+  - Pine tree: Cartoon, Classic or None
   - Snow shoveler clears the taskbar, or call the snow shoveler now
   - Hide during full-screen apps (on by default, for games and videos)
   - Hide from screenshots & screen sharing
@@ -52,6 +58,8 @@ typically uses well under 1% of the CPU.
 | `src/Surface.cs` | One snow pile: drift shape, smoothing, drawing the pile |
 | `src/Shoveler.cs` | The snow shoveler: its skeleton, poses and shovelling |
 | `src/Pointer.cs` | The mouse pointer's outline, which snowflakes bump into |
+| `src/PineTree.cs` | The pine tree: its picture, and the ledges along its branches that catch snow |
+| `src/PineArt.cs` | The cartoon pine tree as shapes, traced from `assets/textures-references/pine-tree.png` by `tools/trace-tree.cmd` |
 | `src/Overlay.cs` | The transparent click-through window and Direct2D drawing |
 | `src/Art.cs` | Snowflake sprites and the icon |
 | `src/Native.cs`, `src/Direct2D.cs` | Windows and Direct2D interop |

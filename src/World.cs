@@ -68,7 +68,10 @@ namespace Mundaiis
         static readonly bool PointerHitsFlakes = true;                               // flakes that touch the mouse pointer break and drop (false: they pass through)
         const float PointerFling = 1.25f;                                            // ...and a moving pointer bats them away: hit head-on, a bit leaves at this many times its speed
         const float PointerFlingReach = 120f;                                        // ...then the air slows it down fast: the bigger this, the farther it flies
-        static readonly Comparison<Surface> BackToFront = (a, b) => b.Z.CompareTo(a.Z);
+        const float TreeShakeSpeed = 350f;                                           // how fast the pointer must swipe through the pine tree to shake it (pixels a second at 100%)
+        // back to front; at the same depth, the pine tree's snow before the floor's (which covers its trunk)
+        static readonly Comparison<Surface> BackToFront = (a, b) => a.Z != b.Z ? b.Z.CompareTo(a.Z)
+            : (a.Kind == SurfaceKind.Branch ? 0 : 1).CompareTo(b.Kind == SurfaceKind.Branch ? 0 : 1);
         const int MaxClumps = 3500;
 
         public readonly Settings Settings;
@@ -81,6 +84,7 @@ namespace Mundaiis
         public readonly List<Tossed> Tossed = new List<Tossed>();
         public readonly HashSet<IntPtr> OwnWindows = new HashSet<IntPtr>();
         public Flake[] Flakes = new Flake[0];
+        public PineTree Tree;                 // on the main screen's desktop
         public double Time;
         public int Frame;
         public bool Animating;
@@ -130,6 +134,8 @@ namespace Mundaiis
         {
             foreach (Surface s in windowSurfaces.Values) s.Dead = true;
             foreach (Surface s in floors) s.Dead = true;
+            if (Tree != null) foreach (Surface s in Tree.Tiers) s.Dead = true;
+            Tree = null;
             windowSurfaces.Clear();
             floors.Clear();
             Surfaces.Clear();
@@ -154,6 +160,7 @@ namespace Mundaiis
                 floors.Add(g);
                 d.Floor = g;
             }
+            Tree = new PineTree(Displays[0], rnd, Settings.CartoonTree);   // the main screen comes first
             ApplyDensity();
         }
 
@@ -253,6 +260,7 @@ namespace Mundaiis
             Reconcile(dt);
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
             if (PointerHitsFlakes) pointer.Update(Displays); else pointer.Active = false;
+            UpdateTree();
             UpdateFlakes(dt);
             UpdateClumps(dt);
             UpdatePiles(dt);
@@ -261,7 +269,7 @@ namespace Mundaiis
             for (int i = 0; i < Surfaces.Count; i++) Surfaces[i].RenderDirty();
 
             Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0
-                        || Shovelers.Count > 0 || Tossed.Count > 0;
+                        || Shovelers.Count > 0 || Tossed.Count > 0 || (Tree != null && Tree.Sway != 0f);
             long sig = 17;
             foreach (Surface s in Surfaces)
             {
@@ -273,6 +281,11 @@ namespace Mundaiis
             {
                 sig = sig * 31 + o.Rect.Left; sig = sig * 31 + o.Rect.Top;
                 sig = sig * 31 + o.Rect.Right; sig = sig * 31 + o.Rect.Bottom;
+            }
+            if (Tree != null && Tree.Shown)
+            {
+                sig = sig * 31 + Tree.Left; sig = sig * 31 + Tree.Top; sig = sig * 31 + Tree.Z;
+                sig = sig * 31 + (long)Math.Round(Tree.Sway * 8f);
             }
             Signature = sig;
         }
@@ -453,13 +466,6 @@ namespace Mundaiis
             {
                 Surface g = floors[i];
                 Display d = Displays[i];
-                if (!Settings.PileOnTaskbar)
-                {
-                    if (!g.Idle) g.Clear();
-                    g.Idle = true;
-                    continue;
-                }
-                g.Idle = false;
                 if (d.BarSeen == Time)
                 {
                     // A taskbar stands here: the floor is its top edge. One that is set to hide itself
@@ -473,9 +479,33 @@ namespace Mundaiis
                     // taskbar away for a moment when its settings change; hence the short wait.)
                     PlaceFloor(g, d.Bounds.Left, d.Bounds.Right, d.Bounds.Bottom - 1, -1);
                 }
+                if (!Settings.PileOnTaskbar)
+                {
+                    // no snow wanted here (the floor still follows the taskbar: the pine tree stands on it)
+                    if (!g.Idle) g.Clear();
+                    g.Idle = true;
+                    continue;
+                }
+                g.Idle = false;
                 Surfaces.Add(g);
             }
             foreach (Surface s in windowSurfaces.Values) Surfaces.Add(s);
+            if (Tree != null)
+            {
+                if (Tree.Cartoon != Settings.CartoonTree)
+                {
+                    // the other style: a new tree (the snow on this one goes with it)
+                    foreach (Surface s in Tree.Tiers) s.Dead = true;
+                    Tree = new PineTree(Tree.D, rnd, Settings.CartoonTree);
+                }
+                if (Tree.Shown && !Settings.Tree) foreach (Surface s in Tree.Tiers) s.Clear();
+                Tree.Shown = Settings.Tree;
+                if (Tree.Shown)
+                {
+                    Tree.Place();
+                    foreach (Surface s in Tree.Tiers) Surfaces.Add(s);
+                }
+            }
             Surfaces.Sort(BackToFront);
         }
 
@@ -564,6 +594,7 @@ namespace Mundaiis
         public void ShakeAll()
         {
             foreach (Surface s in Surfaces) if (s.HasSnow) Release(s, 1f, 0f, -30f * s.Scale);
+            if (Tree != null && Tree.Shown) Tree.Shake(Time, 1f, rnd.Next(2) == 0 ? 1f : -1f);
         }
 
         void CheckFullscreen()
@@ -826,7 +857,7 @@ namespace Mundaiis
                     s.Smooth(smooth);
                     s.Relax(forward);
                 }
-                if (s.Kind != SurfaceKind.Window) { s.SpillL = 0f; s.SpillR = 0f; continue; }
+                if (s.Kind == SurfaceKind.Ground) { s.SpillL = 0f; s.SpillR = 0f; continue; }
                 float lump = (float)Math.PI * (1.5f * s.Scale) * (1.5f * s.Scale);
                 if (s.SpillL > lump) { Spill(s, true, lump); s.SpillL -= lump; }
                 if (s.SpillR > lump) { Spill(s, false, lump); s.SpillR -= lump; }
@@ -887,6 +918,58 @@ namespace Mundaiis
             }
         }
 
+        // ------------------------------------------------------------------ the pine tree
+
+        /// A quick swipe of the pointer through the tree sets it swaying and shakes its snow off.
+        void UpdateTree()
+        {
+            PineTree t = Tree;
+            if (t == null || !t.Shown) return;
+            if (pointer.Active && Time - t.LastShake > 0.3)
+            {
+                float speed = (float)Math.Sqrt(pointer.VX * pointer.VX + pointer.VY * pointer.VY) / t.Scale;
+                float ax = pointer.LastMidX, ay = pointer.LastMidY, bx = pointer.MidX, by = pointer.MidY;
+                if (speed > TreeShakeSpeed && t.Near(ax, ay, bx, by))
+                {
+                    // follow the middle of the pointer's outline along its move, up to where it meets the tree
+                    float len = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+                    int n = Math.Min(64, 1 + (int)(len / (3f * t.Scale)));
+                    for (int k = 0; k <= n; k++)
+                    {
+                        float x = ax + (bx - ax) * k / n, y = ay + (by - ay) * k / n;
+                        int part = t.PartAt(x, y);
+                        if (part < 0 || IsCovered((int)x, (int)y, t.Z)) continue;
+                        ShakeTree(part, speed, y);
+                        break;
+                    }
+                }
+            }
+            t.UpdateSway(Time);
+        }
+
+        /// The pointer ran into the tree at this speed (part: the layer of branches it hit, or the trunk;
+        /// y: how high): the branches it hit lose the most snow, the ones next to them some, the rest a little.
+        void ShakeTree(int part, float speed, float y)
+        {
+            PineTree t = Tree;
+            float strength = MathX.Clamp(0.35f + (speed - TreeShakeSpeed) / 2000f, 0.35f, 1f);
+            t.Shake(Time, strength, pointer.VX >= 0f ? 1f : -1f);
+            for (int i = 0; i < t.Tiers.Length; i++)
+            {
+                Surface s = t.Tiers[i];
+                if (!s.HasSnow) continue;
+                float share = strength * t.ShakeShare(i, part, y);
+                int first = Clumps.Count;
+                Release(s, share, 0f, 0f);
+                for (int k = first; k < Clumps.Count; k++)
+                {
+                    float fling = 0.25f * R01();              // some of it is swept along by the pointer
+                    Clumps[k].PushX = pointer.VX * fling;
+                    Clumps[k].PushY = pointer.VY * fling;
+                }
+            }
+        }
+
         // ------------------------------------------------------------------ the snow shoveler
 
         void UpdateShovelers(float dt)
@@ -920,7 +1003,7 @@ namespace Mundaiis
             // the shoveler comes out a little later to clear it, and the snow can pile up again.
             foreach (Surface s in Surfaces)
             {
-                if (s.Kind == SurfaceKind.Window) continue;
+                if (s.Kind != SurfaceKind.Ground) continue;
                 if (!Settings.Shoveler || Settings.Paused || HasShoveler(s) || s.FillRatio() < 0.8f)
                 {
                     s.FullSince = -1;
@@ -957,7 +1040,7 @@ namespace Mundaiis
             float bestSnow = -1f;
             foreach (Surface s in Surfaces)
             {
-                if (s.Kind == SurfaceKind.Window || HasShoveler(s)) continue;
+                if (s.Kind != SurfaceKind.Ground || HasShoveler(s)) continue;
                 float snow = s.TotalSnow();
                 if (snow > bestSnow) { bestSnow = snow; best = s; }
             }
