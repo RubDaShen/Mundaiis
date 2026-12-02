@@ -6,13 +6,13 @@ snow tumbles off; close or minimise it and its snow drops onto whatever is below
 the mouse pointer break and drop off it, and swiping through the snowfall bats them away as fast
 as the pointer is moving.
 
-A little pine tree stands at the bottom of your main screen near the right corner, in front of your
-windows like the snow along the bottom (and riding up with it when a hidden taskbar pops out). Snow
-settles on its branches and slides off their tips onto the branches below. Swipe the mouse pointer
-through it and it sways and shakes its snow off. Now and then a snowy window sprouts a pine tree of its
-own on top: it rides along when you move the window (shedding its snow if you move it briskly), and
-when the window goes away, is shrunk out from under it or is shaken hard, the tree falls and shrinks
-away.
+Once the snow has piled up a bit, little pine trees sprout now and then, each at a random spot: along
+the bottom of any of your screens (one per screen), in front of your windows like the snow there (and
+riding up with it when a hidden taskbar pops out), and on top of snowy windows (one per window). Snow
+settles on their branches and slides off the tips onto the branches below. Swipe the mouse pointer
+through one and it sways and shakes its snow off. A tree on a window rides along when you move the
+window (shedding its snow if you move it briskly), and when the window goes away, is shrunk out from
+under it or is shaken hard, the tree falls and shrinks away.
 
 Move the mouse pointer sideways through a pile of snow and it rolls up a snowball. Keep pushing and
 the snowball picks up the snow in its way, growing as it rolls (as big as there's snow for) and
@@ -45,7 +45,7 @@ Works on Windows 10 and 11.
   - Snowfall: Light, Moderate, Heavy, Blizzard
   - Wind: Calm, Breezy, Gusty
   - Snow piles up on windows / on the taskbar
-  - Pine tree: Cartoon, Classic or None; on snowy windows too
+  - Pine trees: show them or not; on snowy windows too
   - Roll snowballs with the mouse pointer
   - Snow shoveler clears the taskbar, or call the snow shoveler now
   - Hide during full-screen apps (on by default, for games and videos)

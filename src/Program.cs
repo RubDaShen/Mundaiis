@@ -64,8 +64,8 @@ namespace Mundaiis
         readonly EventWaitHandle shovelEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShovelEventName);
         NotifyIcon tray;
         ContextMenuStrip menu;
-        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, windowTreesItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
-        ToolStripMenuItem[] densityItems, windItems, treeItems;
+        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, treeItem, windowTreesItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem[] densityItems, windItems;
         volatile bool rebuild = true;
         volatile bool locked;
         bool exiting;
@@ -252,20 +252,9 @@ namespace Mundaiis
                 (s, e) => { settings.PileOnWindows = !settings.PileOnWindows; Changed(); });
             taskbarItem = new ToolStripMenuItem("Snow piles up on the taskbar", null,
                 (s, e) => { settings.PileOnTaskbar = !settings.PileOnTaskbar; Changed(); });
-            var tree = new ToolStripMenuItem("Pine tree");
-            string[] treeNames = { "Cartoon", "Classic", "None" };
-            treeItems = new ToolStripMenuItem[treeNames.Length];
-            for (int i = 0; i < treeNames.Length; i++)
-            {
-                int v = i;
-                treeItems[i] = new ToolStripMenuItem(treeNames[i], null, (s, e) =>
-                {
-                    settings.Tree = v < 2;
-                    if (v < 2) settings.CartoonTree = v == 0;
-                    Changed();
-                });
-                tree.DropDownItems.Add(treeItems[i]);
-            }
+            var tree = new ToolStripMenuItem("Pine trees");
+            treeItem = new ToolStripMenuItem("Show pine trees", null, (s, e) => { settings.Tree = !settings.Tree; Changed(); });
+            tree.DropDownItems.Add(treeItem);
             tree.DropDownItems.Add(new ToolStripSeparator());
             windowTreesItem = new ToolStripMenuItem("On snowy windows too", null,
                 (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
@@ -326,9 +315,7 @@ namespace Mundaiis
             for (int i = 0; i < windItems.Length; i++) windItems[i].Checked = settings.Wind == i;
             windowsItem.Checked = settings.PileOnWindows;
             taskbarItem.Checked = settings.PileOnTaskbar;
-            treeItems[0].Checked = settings.Tree && settings.CartoonTree;
-            treeItems[1].Checked = settings.Tree && !settings.CartoonTree;
-            treeItems[2].Checked = !settings.Tree;
+            treeItem.Checked = settings.Tree;
             windowTreesItem.Checked = settings.WindowTrees;
             windowTreesItem.Enabled = settings.Tree;
             snowballsItem.Checked = settings.Snowballs;
