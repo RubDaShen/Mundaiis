@@ -25,6 +25,8 @@ namespace Mundaiis
         IntPtr atlasPtr;
         IntPtr figureBrush;                  // the shoveler: one flat colour, no shading
         readonly Dictionary<uint[], PileTexture> treePictures = new Dictionary<uint[], PileTexture>();   // by the trees' pixels
+        readonly Dictionary<LightsPicture, PileTexture> lightPictures = new Dictionary<LightsPicture, PileTexture>();
+        readonly List<LightsPicture> deadLights = new List<LightsPicture>();
         readonly List<uint[]> deadPictures = new List<uint[]>();
         readonly Dictionary<int, PileTexture> ballPictures = new Dictionary<int, PileTexture>();         // by size (shading: size + 1000)
         readonly List<int> deadBalls = new List<int>();
@@ -150,6 +152,8 @@ namespace Mundaiis
         void ReleaseDevice()
         {
             FreeTrees();
+            foreach (PileTexture t in lightPictures.Values) FreeTexture(t);
+            lightPictures.Clear();
             foreach (PileTexture t in ballPictures.Values) FreeTexture(t);
             ballPictures.Clear();
             foreach (PileTexture t in textures.Values) FreeTexture(t);
@@ -228,7 +232,8 @@ namespace Mundaiis
             //    goes in at the depth of what it stands on (the floor, or its window): behind its own snow and
             //    the snow it stands in, in front of what's further back. Snowballs go in just before the snow
             //    they rest on, which covers the bit of them pressed into it; one falling apart, just after it,
-            //    fading into the snow it turned into.
+            //    fading into the snow it turned into. A window's Christmas lights go in after its snow, over
+            //    its corner; ones falling off, at the very front.
             List<Surface> list = w.Surfaces;
             List<PineTree> trees = w.Trees;           // back to front, too
             int nextTree = 0;
@@ -240,9 +245,11 @@ namespace Mundaiis
                 if (balls) DrawBallsOn(w, s, false, ox, oy, b);
                 DrawPile(w, s, ox, oy, b);
                 if (balls) DrawBallsOn(w, s, true, ox, oy, b);
+                if (s.Kind == SurfaceKind.Window && w.Lights.Count > 0) DrawLightsOn(w, s, ox, oy, b);
             }
 
             while (nextTree < trees.Count) DrawTree(w, trees[nextTree++], ox, oy, b);
+            for (int i = 0; i < w.Lights.Count; i++) if (w.Lights[i].Falling) DrawLights(w, w.Lights[i], ox, oy, b);
 
             // 2. twinkles on the snow
             var sparkSrc = new D2D_RECT_F(atlas.SparkleX, 1, atlas.SparkleX + atlas.SparkleSize, 1 + atlas.SparkleSize);
@@ -299,7 +306,7 @@ namespace Mundaiis
                 revealed = true;
                 Native.SetLayeredWindowAttributes(Hwnd, 0, 255, Native.LWA_ALPHA);
             }
-            if ((w.Frame & 31) == 0) { SweepTextures(); SweepTrees(w); SweepBalls(w); }
+            if ((w.Frame & 31) == 0) { SweepTextures(); SweepTrees(w); SweepBalls(w); SweepLights(w); }
         }
 
         /// A ledge's snow, with whatever is behind other windows cut away.
@@ -514,6 +521,98 @@ namespace Mundaiis
                 ballPictures.Remove(key);
             }
             SnowballArt.Trim(w.Balls);
+        }
+
+        /// The Christmas lights on window ledge s's corner (the ones falling off are drawn at the very front).
+        void DrawLightsOn(World w, Surface s, float ox, float oy, RECT b)
+        {
+            List<CornerLights> lights = w.Lights;
+            for (int i = 0; i < lights.Count; i++) if (lights[i].Host == s && !lights[i].Falling) DrawLights(w, lights[i], ox, oy, b);
+        }
+
+        /// A window's Christmas lights, with whatever windows stand in front of them cut away: each bulb's glow,
+        /// under the picture; the picture; and over each bulb its dimmed picture, as strongly as its twinkle has
+        /// it just now.
+        void DrawLights(World w, CornerLights c, float ox, float oy, RECT b)
+        {
+            float x0, y0, x1, y1;
+            c.Frame(out x0, out y0, out x1, out y1);
+            LightsPicture p = c.Pic;
+            float f = (x1 - x0) / p.W;                                     // its size just now
+            if (f < 0.01f) return;
+            float half = p.GlowSize * 0.5f * f;
+            var r = new RECT((int)Math.Floor(x0 - half), (int)Math.Floor(y0 - half), (int)Math.Ceiling(x1 + half), (int)Math.Ceiling(y1 + half));
+            if (!r.Intersects(b)) return;
+            IntPtr pic = LightsBitmap(p);
+            if (pic == IntPtr.Zero) return;
+            List<RECT> parts = w.VisiblePieces(r, c.Z);
+            bool whole = parts.Count == 1 && parts[0].SameAs(r);
+            int filter = c.Size == 1f && !c.Falling ? D2D.INTERPOLATION_NEAREST : D2D.INTERPOLATION_LINEAR;
+            int n = LightsArt.BulbCount;
+            for (int k = 0; k < parts.Count; k++)
+            {
+                if (!whole)
+                {
+                    RECT q = parts[k];
+                    var clip = new D2D_RECT_F(q.Left - ox, q.Top - oy, q.Right - ox, q.Bottom - oy);
+                    rt.PushAxisAlignedClip(ref clip, D2D.ANTIALIAS_ALIASED);
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    float glow = c.GlowOf(i);
+                    if (glow <= 0.01f) continue;
+                    float gx = x0 + p.GlowCX[i] * f - ox, gy = y0 + p.GlowCY[i] * f - oy;
+                    var dest = new D2D_RECT_F(gx - half, gy - half, gx + half, gy + half);
+                    var src = new D2D_RECT_F(p.GlowX[i], p.GlowY, p.GlowX[i] + p.GlowSize, p.GlowY + p.GlowSize);
+                    rt.DrawBitmap(pic, ref dest, glow, D2D.INTERPOLATION_LINEAR, ref src);
+                }
+                var all = new D2D_RECT_F(x0 - ox, y0 - oy, x1 - ox, y1 - oy);
+                var drawing = new D2D_RECT_F(0f, 0f, p.W, p.H);
+                rt.DrawBitmap(pic, ref all, 1f, filter, ref drawing);
+                for (int i = 0; i < n; i++)
+                {
+                    float dim = c.DimOf(i);
+                    if (dim <= 0.01f) continue;
+                    RECT q = p.Bulbs[i];
+                    int top = (i + 1) * p.H;
+                    var dest = new D2D_RECT_F(x0 + q.Left * f - ox, y0 + q.Top * f - oy, x0 + q.Right * f - ox, y0 + q.Bottom * f - oy);
+                    var src = new D2D_RECT_F(q.Left, top + q.Top, q.Right, top + q.Bottom);
+                    rt.DrawBitmap(pic, ref dest, dim, filter, ref src);
+                }
+                if (!whole) rt.PopAxisAlignedClip();
+            }
+        }
+
+        /// The lights' picture on the graphics card (every window's lights at one scaling share it).
+        IntPtr LightsBitmap(LightsPicture p)
+        {
+            PileTexture pic;
+            if (lightPictures.TryGetValue(p, out pic)) return pic.Ptr;
+            ID2D1Bitmap bmp = CreateBitmap(p.Pixels, p.AtlasW, p.AtlasH);
+            if (bmp == null) return IntPtr.Zero;
+            pic = new PileTexture();
+            pic.Bitmap = bmp;
+            pic.Ptr = Marshal.GetComInterfaceForObject(bmp, typeof(ID2D1Bitmap));
+            lightPictures[p] = pic;
+            return pic.Ptr;
+        }
+
+        /// Lets go of lights' pictures no lights use any more (theirs were at another scaling, say).
+        void SweepLights(World w)
+        {
+            if (lightPictures.Count == 0) return;
+            deadLights.Clear();
+            foreach (LightsPicture p in lightPictures.Keys)
+            {
+                bool used = false;
+                foreach (CornerLights c in w.Lights) if (c.Pic == p) { used = true; break; }
+                if (!used) deadLights.Add(p);
+            }
+            foreach (LightsPicture p in deadLights)
+            {
+                FreeTexture(lightPictures[p]);
+                lightPictures.Remove(p);
+            }
         }
 
         /// A stick figure: lines with round ends (a dot at each end) and a ring for the head.

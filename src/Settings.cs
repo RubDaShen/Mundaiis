@@ -13,6 +13,7 @@ namespace Mundaiis
         public bool Shoveler = true;
         public bool Tree = true;             // pine trees sprouting now and then along the snowy bottom of each screen...
         public bool WindowTrees = true;      // ...and on snowy windows too
+        public bool Lights = true;           // Christmas lights on the top-left corner of each snowy window
         public bool Snowballs = true;        // moving the mouse pointer through a pile rolls up a snowball
         public bool HideInFullscreen = true;
         public bool HideFromCapture = false;
@@ -47,6 +48,7 @@ namespace Mundaiis
                         case "Shoveler": s.Shoveler = val == "1"; break;
                         case "Tree": s.Tree = val == "1"; break;
                         case "WindowTrees": s.WindowTrees = val == "1"; break;
+                        case "Lights": s.Lights = val == "1"; break;
                         case "Snowballs": s.Snowballs = val == "1"; break;
                         case "HideInFullscreen": s.HideInFullscreen = val == "1"; break;
                         case "HideFromCapture": s.HideFromCapture = val == "1"; break;
@@ -73,6 +75,7 @@ namespace Mundaiis
                     "Shoveler=" + Flag(Shoveler),
                     "Tree=" + Flag(Tree),
                     "WindowTrees=" + Flag(WindowTrees),
+                    "Lights=" + Flag(Lights),
                     "Snowballs=" + Flag(Snowballs),
                     "HideInFullscreen=" + Flag(HideInFullscreen),
                     "HideFromCapture=" + Flag(HideFromCapture),

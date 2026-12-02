@@ -64,7 +64,7 @@ namespace Mundaiis
         readonly EventWaitHandle shovelEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShovelEventName);
         NotifyIcon tray;
         ContextMenuStrip menu;
-        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, treeItem, windowTreesItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem pauseItem, windowsItem, taskbarItem, treeItem, windowTreesItem, lightsItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
         ToolStripMenuItem[] densityItems, windItems;
         volatile bool rebuild = true;
         volatile bool locked;
@@ -259,6 +259,8 @@ namespace Mundaiis
             windowTreesItem = new ToolStripMenuItem("On snowy windows too", null,
                 (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
             tree.DropDownItems.Add(windowTreesItem);
+            lightsItem = new ToolStripMenuItem("Christmas lights on window corners", null,
+                (s, e) => { settings.Lights = !settings.Lights; Changed(); });
             snowballsItem = new ToolStripMenuItem("Roll snowballs with the mouse pointer", null,
                 (s, e) => { settings.Snowballs = !settings.Snowballs; Changed(); });
             fullscreenItem = new ToolStripMenuItem("Hide during full-screen apps", null,
@@ -274,6 +276,7 @@ namespace Mundaiis
             menu.Items.Add(windowsItem);
             menu.Items.Add(taskbarItem);
             menu.Items.Add(tree);
+            menu.Items.Add(lightsItem);
             menu.Items.Add(snowballsItem);
             menu.Items.Add(shovelerItem);
             menu.Items.Add(new ToolStripMenuItem("Call the snow shoveler now", null, (s, e) => world.CallShoveler()));
@@ -318,6 +321,8 @@ namespace Mundaiis
             treeItem.Checked = settings.Tree;
             windowTreesItem.Checked = settings.WindowTrees;
             windowTreesItem.Enabled = settings.Tree;
+            lightsItem.Checked = settings.Lights;
+            lightsItem.Enabled = settings.PileOnWindows;          // (they hang on the snow on windows)
             snowballsItem.Checked = settings.Snowballs;
             shovelerItem.Checked = settings.Shoveler;
             fullscreenItem.Checked = settings.HideInFullscreen;

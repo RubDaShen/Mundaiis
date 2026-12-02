@@ -62,7 +62,7 @@ namespace Mundaiis
         static readonly float[] FallSpeed      = { 1f,    1f,       1f,    1.3f };   // how fast flakes fall (1 = normal)
         static readonly float[] WindBoost      = { 1f,    1f,       1f,    1.5f };   // how hard the wind pushes them, on top of the Wind setting
         static readonly float[] Accumulation   = { 0.9f,  1.25f,    1.5f,  1.9f };   // how much snow a landed flake adds to a pile (per its area)
-        const float PileRate = 0.2f;                                                 // ...times this, on every setting (0.2 = one fifth)
+        const float PileRate = 0.1f;                                                 // ...times this, on every setting (0.1 = one fifth)
         static readonly float[] WindAmp = { 7f, 24f, 52f };                          // wind strength for each Wind setting: Calm, Breezy, Gusty
         const float ShrinkMin = 1f, ShrinkMax = 2.5f;                                // lowering Snowfall: each extra flake shrinks away within this many seconds
         static readonly bool PointerHitsFlakes = true;                               // flakes that touch the mouse pointer break and drop (false: they pass through)
@@ -155,6 +155,9 @@ namespace Mundaiis
             Shovelers.Clear();
             Tossed.Clear();
             Balls.Clear();
+            cornerLights.Clear();
+            fallingLights.Clear();
+            Lights.Clear();
             Displays.Clear();
             Displays.AddRange(list);
             Flakes = new Flake[0];
@@ -272,6 +275,7 @@ namespace Mundaiis
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
             if (PointerHitsFlakes) pointer.Update(Displays); else pointer.Active = false;
             UpdateTrees(dt);
+            UpdateLights(dt);
             UpdateSnowballs(dt);
             UpdateFlakes(dt);
             UpdateClumps(dt);
@@ -281,7 +285,7 @@ namespace Mundaiis
             for (int i = 0; i < Surfaces.Count; i++) Surfaces[i].RenderDirty();
 
             Animating = activeFlakes > 0 || Clumps.Count > 0 || Sparkles.Count > 0
-                        || Shovelers.Count > 0 || Tossed.Count > 0 || Balls.Count > 0 || TreesBusy();
+                        || Shovelers.Count > 0 || Tossed.Count > 0 || Balls.Count > 0 || TreesBusy() || LightsBusy();
             long sig = 17;
             foreach (Surface s in Surfaces)
             {
@@ -299,6 +303,12 @@ namespace Mundaiis
                 sig = sig * 31 + t.Left; sig = sig * 31 + t.Top; sig = sig * 31 + t.Z;
                 sig = sig * 31 + (long)Math.Round(t.Sway * 8f); sig = sig * 31 + (long)Math.Round(t.Size * 64f);
             }
+            foreach (CornerLights c in Lights)
+            {
+                sig = sig * 31 + c.Left; sig = sig * 31 + c.Top; sig = sig * 31 + c.Z;
+                sig = sig * 31 + (long)Math.Round(c.Size * 64f);
+            }
+            if (Lights.Count > 0) sig = sig * 31 + (long)(Time * 15.0);   // the lights twinkle: a fresh picture now and then
             foreach (Snowball b in Balls)
             {
                 sig = sig * 31 + (long)Math.Round(b.X * 4f); sig = sig * 31 + (long)Math.Round(b.Y * 4f);
@@ -509,6 +519,7 @@ namespace Mundaiis
             foreach (Surface s in windowSurfaces.Values) Surfaces.Add(s);
             Trees.Clear();
             ReconcileTrees();
+            ReconcileLights();
             Trees.Sort(TreesBackToFront);
             Surfaces.Sort(BackToFront);
         }
@@ -981,8 +992,9 @@ namespace Mundaiis
         }
 
         /// Ledge s (on screen d) sprouts a tree when its time comes and the chance falls its way: if it has none
-        /// yet, has some snow on it, and has room for one (the whole tree on it, the screen above it, and no
-        /// window in front of where it would stand). It comes up at a random spot along it.
+        /// yet, has some snow on it, and has room for one (the whole tree on it, clear of its Christmas lights,
+        /// the screen above it, and no window in front of where it would stand). It comes up at a random spot
+        /// along it.
         void Sprout(Surface s, Display d)
         {
             if (s.TreeRoll < 0) { s.TreeRoll = Time + TreeEvery; return; }
@@ -991,10 +1003,11 @@ namespace Mundaiis
             if (d == null || R01() >= TreeChance || HasTree(s) || s.TotalSnow() < TreeSnow * s.Scale * s.W) return;
             var t = new PineTree(d, rnd, s, 0f, Time);
             float margin = t.W * 0.5f + 12f * s.Scale;
-            if (s.W < 2f * margin || s.Top - t.H < d.Bounds.Top) return;
+            float from = ClearOfLights(s, s.Left + margin, t.W * 0.5f), to = s.Right - margin;
+            if (to <= from || s.Top - t.H < d.Bounds.Top) return;
             for (int tries = 0; tries < 6; tries++)
             {
-                float x = s.Left + margin + R01() * (s.W - 2f * margin);
+                float x = from + R01() * (to - from);
                 if (IsCovered((int)x, s.Top - 2, s.Z) || IsCovered((int)x, s.Top - t.H / 2, s.Z)) continue;
                 t.BaseX = x;
                 t.Place();

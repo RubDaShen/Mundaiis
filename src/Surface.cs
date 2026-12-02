@@ -46,6 +46,7 @@ namespace Mundaiis
         readonly int cornerR;
         readonly int[] profile;               // a branch: how far below Top its upper side runs, column by column
         readonly int baseCapPx;
+        float[] heldDown;                     // something stands on the ledge's left end (a window's Christmas lights): how high above the line the snow may come there, column by column
 
         // A snowball that fell apart here: for a while its snow stands taller than the pile may (room: how much
         // taller, column by column). It starts out in the ball's shape, gives way under its own weight, and
@@ -110,13 +111,10 @@ namespace Mundaiis
             var baseOff = new int[w];
             for (int i = 0; i < w; i++)
             {
-                float n = Noise(i);
-                hill[i] = n;
-                float taper = 1f;
+                hill[i] = Noise(i);
                 if (Kind != SurfaceKind.Ground)
                 {
                     float d = Math.Min(i, w - 1 - i) + 0.5f;
-                    taper = MathX.SmoothStep(0f, Kind == SurfaceKind.Branch ? 1.5f * Scale : 10f * Scale, d);   // snow lies right out to a branch's tip
                     if (d < cornerR)
                     {
                         float q = cornerR - d;
@@ -124,8 +122,8 @@ namespace Mundaiis
                     }
                 }
                 if (profile != null) baseOff[i] = profile[Math.Min(i, profile.Length - 1)];
-                float low = Kind == SurfaceKind.Branch ? 0.6f : 0.38f;      // snow on a branch lies more evenly
-                cap[i] = capBase * (low + (1f - low) * n) * taper;
+                cap[i] = CapAt(i, w);
+                if (heldDown != null && i < heldDown.Length) cap[i] = Math.Min(cap[i], heldDown[i] + baseOff[i]);
                 if (oldH != null)
                 {
                     int j = left + i - oldLeft;
@@ -140,6 +138,38 @@ namespace Mundaiis
             DirtyMin = 0;
             DirtyMax = w - 1;
             Version += 2;
+        }
+
+        /// How deep the snow in column i (of w) may grow: deeper on the hills, and thinning out toward the
+        /// ends of a window or a branch.
+        float CapAt(int i, int w)
+        {
+            float taper = 1f;
+            if (Kind != SurfaceKind.Ground)
+            {
+                float d = Math.Min(i, w - 1 - i) + 0.5f;
+                taper = MathX.SmoothStep(0f, Kind == SurfaceKind.Branch ? 1.5f * Scale : 10f * Scale, d);   // snow lies right out to a branch's tip
+            }
+            float low = Kind == SurfaceKind.Branch ? 0.6f : 0.38f;      // snow on a branch lies more evenly
+            return capBase * (low + (1f - low) * Noise(i)) * taper;
+        }
+
+        /// Something stands on the ledge's left end (a window's Christmas lights, with their own snow): the snow
+        /// there may come no higher than most[i] pixels above the line, column by column from the left end
+        /// (null: it's gone). Snow already higher packs down.
+        public void HoldDown(float[] most)
+        {
+            if (most == heldDown) return;
+            float[] was = heldDown;
+            heldDown = most;
+            int n = Math.Min(W, Math.Max(was != null ? was.Length : 0, most != null ? most.Length : 0));
+            for (int i = 0; i < n; i++)
+            {
+                Cap[i] = CapAt(i, W);
+                if (most != null && i < most.Length) Cap[i] = Math.Min(Cap[i], most[i] + BaseOff[i]);
+                if (H[i] > Limit(i)) H[i] = Limit(i);
+            }
+            MarkDirty(0, n - 1);
         }
 
         float Noise(int i)
