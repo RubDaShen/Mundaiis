@@ -13,15 +13,17 @@ namespace Mundaiis
     /// Its picture is painted once, in code, at the screen's scaling, from the cartoon tree's shapes (traced
     /// from a drawing, in PineArt). Snow piles up along its branches (only where falling snow can get to
     /// it), and snow sliding off a branch's tip drops onto the branches below.
-    /// A quick swipe of the mouse pointer through it sets it swaying and shakes its snow off.
+    /// A quick swipe of the mouse pointer through it sets it swaying and shakes its snow off. It can be picked
+    /// up with the pointer (its snow falls off) and carried, leaning back as it goes; let go of, it drops onto
+    /// the ledge under it, or shrinks away if that's too far down or it was thrown.
     internal sealed class PineTree
     {
         public const float Tall = 69.5f;         // how tall the tree itself is, in pixels at 100% scaling, to the tip of its needles:
                                                  // 1.25 times as tall as the snow shoveler (54.5 px, head to toe); its star stands on top
         const float BranchSnow = 0.075f;         // how deep the snow on a branch can get, as a share of that
 
-        public readonly Display D;
-        public readonly Surface Host;            // the ledge it stands on: a screen's floor, or a window's top edge
+        public Display D;
+        public Surface Host;                     // the ledge it stands on: a screen's floor, or a window's top edge
         public float BaseX;                      // ...and where its trunk stands on it (screen x)
         public readonly float Scale;
         public readonly int W, H;                // the picture's size
@@ -33,6 +35,8 @@ namespace Mundaiis
         public double LastShake = -10;
         public float Size = 1f;                  // drawn at this size: it grows in, and shrinks away as it falls
         public bool Falling, Gone;
+        public bool Held, Dropping;              // carried by the mouse pointer; let go of, and dropping onto a ledge...
+        public Surface Target;                   // ...this one
         const float GrowTime = 0.45f, FallTime = 1f;
         bool grown;
         double born, fellAt;
@@ -49,6 +53,7 @@ namespace Mundaiis
         float[] silhouette;                      // ...and how much of each picture pixel the tree covers
         double swayStart = -10;
         float swayAmp, swayDir;
+        float lean;                              // carried: how far its top leans back (pixels)
 
         // the pictures already painted, one for each scaling, shared by all the trees
         sealed class Painted { public uint[] Pixels; public float[] Silhouette; }
@@ -106,11 +111,73 @@ namespace Mundaiis
             foreach (Surface s in Tiers) s.Z = Z;
             int left, top;
             Spot(out left, out top);
+            Shift(left, top);
+        }
+
+        /// Moves the picture's top-left corner to (left, top), and the ledges along its branches with it.
+        void Shift(int left, int top)
+        {
             int dx = left - Left, dy = top - Top;
             if (dx == 0 && dy == 0) return;
             Left = left;
             Top = top;
             foreach (Surface s in Tiers) { s.Left += dx; s.Right += dx; s.Top += dy; }
+        }
+
+        /// Where its foot is on the screen (the bottom of its trunk), as it's drawn just now.
+        public float FootX { get { return Left + axis + drift; } }
+        public float FootY { get { return Top + (float)Math.Ceiling(ground) + drop; } }
+
+        /// How fast it's falling (pixels a second).
+        public float DropSpeed { get { return dropSpeed; } }
+
+        /// The mouse pointer picks it up: it's carried in front of everything.
+        public void PickUp()
+        {
+            Held = true;
+            Z = -2;
+            swayStart = -10;
+            lean = 0f;
+        }
+
+        /// Carried along: its picture's top-left corner goes to (left, top); moving at vx pixels a second, its
+        /// top leans back (a little, and the more the faster it goes).
+        public void Carry(int left, int top, float vx)
+        {
+            Shift(left, top);
+            float most = 0.12f * unit;
+            lean = MathX.Lerp(lean, MathX.Clamp(-0.006f * vx, -most, most), 0.25f);
+        }
+
+        /// Let go of: it drops (starting at `speed` pixels a second) onto ledge `onto`.
+        public void Drop(Surface onto, float speed)
+        {
+            Held = false;
+            Dropping = true;
+            Target = onto;
+            drop = 0f;
+            dropSpeed = speed;
+        }
+
+        /// It comes down on ledge `onto` (on screen d), its foot at screen x: it stands there now.
+        public void Land(Surface onto, float x, Display d)
+        {
+            Host = onto;
+            BaseX = x;
+            if (d != null) D = d;
+            Dropping = false;
+            Target = null;
+            drop = 0f;
+            dropSpeed = 0f;
+            lean = 0f;
+            Place();
+        }
+
+        /// Stands in full straight away (put down on a screen at another scaling: a new picture, no growing in).
+        public void SkipGrowing()
+        {
+            Size = 1f;
+            grown = true;
         }
 
         /// The ledges along its branches, read off its silhouette: in each column of the picture the snow
@@ -175,11 +242,12 @@ namespace Mundaiis
             return Math.Max(0.35f, 1f - 2f * Math.Abs(y - (Top + layerMid[i])) / unit);
         }
 
-        /// Standing in full: it catches snow and can be shaken (not growing in, nor falling).
-        public bool Standing { get { return grown && !Falling; } }
+        /// Standing in full: it catches snow and can be shaken or picked up (not growing in, falling, carried or
+        /// dropping).
+        public bool Standing { get { return grown && !Falling && !Held && !Dropping; } }
 
-        /// Something about it is on the move: it grows, sways or falls.
-        public bool Busy { get { return !grown || Falling || Sway != 0f; } }
+        /// Something about it is on the move: it grows, sways, is carried or falls.
+        public bool Busy { get { return !grown || Falling || Held || Dropping || Sway != 0f; } }
 
         /// Its ledge went away, or isn't under it any more, or its window threw it off (at vx, vy pixels a
         /// second): it falls, shrinking away. (Its snow is the world's to drop.)
@@ -187,17 +255,29 @@ namespace Mundaiis
         {
             if (Falling) return;
             Falling = true;
+            Held = false;
+            Dropping = false;
+            Target = null;
             fellAt = now;
             driftSpeed = vx;
             dropSpeed = vy;
             Sway = 0f;
+            lean = 0f;
             Z = -2;                              // in front of everything while it falls
             foreach (Surface s in Tiers) s.Dead = true;
         }
 
-        /// Grows it in when it sprouts (out a little past full size and back, a cartoon pop), or lets it fall.
+        /// Grows it in when it sprouts (out a little past full size and back, a cartoon pop), lets it fall, or
+        /// drops it (straightening up as it goes) once it's let go of.
         public void Animate(double now, float dt)
         {
+            if (Dropping)
+            {
+                dropSpeed += 980f * Scale * dt;
+                drop += dropSpeed * dt;
+                lean = Math.Abs(lean) < 0.05f ? 0f : MathX.Lerp(lean, 0f, Math.Min(1f, 6f * dt));
+                return;
+            }
             if (Falling)
             {
                 float t = (float)(now - fellAt) / FallTime;
@@ -245,16 +325,23 @@ namespace Mundaiis
         public void UpdateSway(double now)
         {
             if (Falling) { Sway = 0f; return; }
-            double t = now - swayStart;
-            Sway = t < 1.8 ? swayDir * swayAmp * (float)(Math.Exp(-t / 0.4) * Math.Sin(2.0 * Math.PI * 3.2 * t)) : 0f;
+            if (Held || Dropping) Sway = lean;
+            else
+            {
+                double t = now - swayStart;
+                Sway = t < 1.8 ? swayDir * swayAmp * (float)(Math.Exp(-t / 0.4) * Math.Sin(2.0 * Math.PI * 3.2 * t)) : 0f;
+            }
             for (int i = 0; i < Tiers.Length; i++) Tiers[i].DrawDX = SwayAt(Top + layerMid[i]);
         }
 
         /// How far it leans at screen height y while it sways: the top the most, the roots not at all.
-        public float SwayAt(float y)
+        public float SwayAt(float y) { return LeanAtRow(y - Top); }
+
+        /// ...the same, at row `row` of its picture.
+        public float LeanAtRow(float row)
         {
             if (Sway == 0f) return 0f;
-            float h = MathX.Clamp01((Top + ground - y) / unit);
+            float h = MathX.Clamp01((ground - row) / unit);
             return Sway * h * (float)Math.Sqrt(h);
         }
 
