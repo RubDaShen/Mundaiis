@@ -1,13 +1,15 @@
 @echo off
-rem Traces the Christmas lights drawing (assets\textures-references\christmas-lights.png) into the shapes
-rem the app draws (src\LightsArt.cs). Run build.cmd afterwards to see it.
+rem Traces the Christmas lights drawings (assets\textures-references\christmas-lights.png, for a window's
+rem top-left corner, and christmas-lights-2.png, for its top-right one) into the shapes the app draws
+rem (src\LightsArt.cs). Run build.cmd afterwards to see them.
 setlocal
 cd /d "%~dp0.."
 set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist "%CSC%" set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+set "ART=assets\textures-references"
 
 "%CSC%" /nologo /optimize+ /out:tools\TraceLights.exe /r:System.Drawing.dll tools\TraceLights.cs tools\Tracing.cs || goto :fail
-tools\TraceLights.exe assets\textures-references\christmas-lights.png src\LightsArt.cs || goto :fail
+tools\TraceLights.exe src\LightsArt.cs %ART%\christmas-lights.png %ART%\christmas-lights-2.png || goto :fail
 del tools\TraceLights.exe
 echo.
 echo Traced into src\LightsArt.cs. Now run build.cmd.

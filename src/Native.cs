@@ -165,7 +165,9 @@ namespace Mundaiis
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         public const uint WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014, WM_SETTINGCHANGE = 0x001A, WM_MOUSEACTIVATE = 0x0021,
                           WM_DISPLAYCHANGE = 0x007E, WM_NCHITTEST = 0x0084, WM_DPICHANGED = 0x02E0;
-        public const int HTTRANSPARENT = -1, MA_NOACTIVATE = 3, SPI_SETWORKAREA = 0x002F;
+        public const uint WM_SETCURSOR = 0x0020, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_CAPTURECHANGED = 0x0215;
+        public const int HTTRANSPARENT = -1, HTCLIENT = 1, MA_NOACTIVATE = 3, SPI_SETWORKAREA = 0x002F;
+        public const int IDC_HAND = 32649;
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
         public const int SIMPLEREGION = 2, COMPLEXREGION = 3;
         public const int CURSOR_SHOWING = 0x1;
@@ -196,6 +198,7 @@ namespace Mundaiis
         [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int index);
+        [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int index, int value);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
@@ -216,6 +219,12 @@ namespace Mundaiis
         [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint period);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
         [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO info);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+        [DllImport("user32.dll")] public static extern IntPtr SetCapture(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern IntPtr GetCapture();
+        [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+        [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr cursor);
         [DllImport("user32.dll")] public static extern bool GetIconInfo(IntPtr icon, out ICONINFO info);
         [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
         [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr hWnd);

@@ -11,6 +11,11 @@ namespace Mundaiis
         static WndProc wndProc;            // kept alive for as long as the class is registered
         static bool registered;
         public static Action DisplayChanged;
+        public static Func<int, int, bool> CanGrab;    // whether the mouse pointer at screen point (x, y) is over something it can pick up (a pine tree)...
+        public static Func<int, int, bool> Grab;       // ...picks it up there (false: nothing there)...
+        public static Action LetGo;                    // ...and lets go of it
+        static readonly Dictionary<IntPtr, Overlay> byHwnd = new Dictionary<IntPtr, Overlay>();
+        static IntPtr hand;
 
         public readonly Display Mon;
         public readonly IntPtr Hwnd;
@@ -31,6 +36,7 @@ namespace Mundaiis
         readonly Dictionary<int, PileTexture> ballPictures = new Dictionary<int, PileTexture>();         // by size (shading: size + 1000)
         readonly List<int> deadBalls = new List<int>();
         bool visible = true, revealed;
+        bool takesMouse;                     // the mouse goes to this window, not through it (only over a pine tree, or while carrying one)
         double retryAt;
 
         sealed class PileTexture
@@ -65,6 +71,7 @@ namespace Mundaiis
             Hwnd = Native.CreateWindowEx(ex, ClassName, "Mundaiis", Native.WS_POPUP,
                 mon.Bounds.Left, mon.Bounds.Top, width, height, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero);
             if (Hwnd == IntPtr.Zero) throw new InvalidOperationException("Could not create the snow window.");
+            byHwnd[Hwnd] = this;
             Native.SetLayeredWindowAttributes(Hwnd, 0, 0, Native.LWA_ALPHA);     // invisible until the first frame
             var glass = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
             Native.DwmExtendFrameIntoClientArea(Hwnd, ref glass);                // per-pixel alpha from our drawing
@@ -76,8 +83,21 @@ namespace Mundaiis
         {
             switch (msg)
             {
-                case Native.WM_NCHITTEST: return new IntPtr(Native.HTTRANSPARENT);
+                case Native.WM_NCHITTEST: return new IntPtr(MouseHere(h, lp) ? Native.HTCLIENT : Native.HTTRANSPARENT);
                 case Native.WM_MOUSEACTIVATE: return new IntPtr(Native.MA_NOACTIVATE);
+                case Native.WM_SETCURSOR:
+                    if (hand == IntPtr.Zero) hand = Native.LoadCursor(IntPtr.Zero, new IntPtr(Native.IDC_HAND));
+                    Native.SetCursor(hand);
+                    return new IntPtr(1);
+                case Native.WM_LBUTTONDOWN:
+                    PressAt(h);
+                    return IntPtr.Zero;
+                case Native.WM_LBUTTONUP:
+                    if (Native.GetCapture() == h) Native.ReleaseCapture();     // (losing the mouse lets go of the tree)
+                    return IntPtr.Zero;
+                case Native.WM_CAPTURECHANGED:
+                    if (LetGo != null) LetGo();
+                    return IntPtr.Zero;
                 case Native.WM_ERASEBKGND: return new IntPtr(1);
                 case Native.WM_PAINT: Native.ValidateRect(h, IntPtr.Zero); return IntPtr.Zero;
                 case Native.WM_DISPLAYCHANGE:
@@ -95,6 +115,46 @@ namespace Mundaiis
         {
             Action a = DisplayChanged;
             if (a != null) a();
+        }
+
+        /// Lets the mouse through (off), or takes it (on: the pointer is over a pine tree it can pick up). While
+        /// it carries one, it keeps the mouse till the button comes up.
+        public void TakeMouse(bool on)
+        {
+            if (on == takesMouse || Native.GetCapture() == Hwnd) return;
+            takesMouse = on;
+            int ex = Native.GetWindowLong(Hwnd, Native.GWL_EXSTYLE);
+            Native.SetWindowLong(Hwnd, Native.GWL_EXSTYLE, on ? ex & ~Native.WS_EX_TRANSPARENT : ex | Native.WS_EX_TRANSPARENT);
+        }
+
+        /// Whether the mouse goes to snow window h at the screen point in lp: only while it carries a tree, or over
+        /// a tree the pointer can pick up. Off the tree, the window lets the mouse through again at once.
+        static bool MouseHere(IntPtr h, IntPtr lp)
+        {
+            Overlay o;
+            if (!byHwnd.TryGetValue(h, out o) || !o.takesMouse) return false;
+            if (Native.GetCapture() == h) return true;
+            long v = lp.ToInt64();
+            int x = (short)(v & 0xFFFF), y = (short)((v >> 16) & 0xFFFF);
+            Func<int, int, bool> can = CanGrab;
+            if (can != null && can(x, y)) return true;
+            o.TakeMouse(false);
+            return false;
+        }
+
+        /// The left button went down on snow window h: it picks up the tree under the pointer and keeps the mouse
+        /// while it's carried (if there's no tree there after all, it lets the mouse through again).
+        static void PressAt(IntPtr h)
+        {
+            POINT p;
+            Func<int, int, bool> grab = Grab;
+            if (grab != null && Native.GetCursorPos(out p) && grab(p.X, p.Y))
+            {
+                Native.SetCapture(h);
+                return;
+            }
+            Overlay o;
+            if (byHwnd.TryGetValue(h, out o)) o.TakeMouse(false);
         }
 
         public bool Visible { get { return visible; } }
@@ -364,7 +424,7 @@ namespace Mundaiis
             if (pic == IntPtr.Zero) return;
             List<RECT> parts = w.VisiblePieces(r, t.Z);
             bool whole = parts.Count == 1 && parts[0].SameAs(r);
-            bool exact = t.Size == 1f && !t.Falling;
+            bool exact = t.Size == 1f && !t.Falling && !t.Dropping;
             int band = Math.Max(3, t.H / 16);
             for (int p = 0; p < parts.Count; p++)
             {
@@ -382,11 +442,12 @@ namespace Mundaiis
                 }
                 else
                 {
+                    float f = (x1 - x0) / t.W;
                     for (int y = 0; y < t.H; y += band)
                     {
                         int y2 = Math.Min(t.H, y + band);
-                        float dx = t.SwayAt(t.Top + (y + y2) * 0.5f);
-                        var dest = new D2D_RECT_F(t.Left + dx - ox, t.Top + y - oy, t.Left + t.W + dx - ox, t.Top + y2 - oy);
+                        float dx = t.LeanAtRow((y + y2) * 0.5f) * f;
+                        var dest = new D2D_RECT_F(x0 + dx - ox, y0 + y * f - oy, x1 + dx - ox, y0 + y2 * f - oy);
                         var src = new D2D_RECT_F(0f, y, t.W, y2);
                         rt.DrawBitmap(pic, ref dest, 1f, D2D.INTERPOLATION_LINEAR, ref src);
                     }
@@ -548,7 +609,7 @@ namespace Mundaiis
             List<RECT> parts = w.VisiblePieces(r, c.Z);
             bool whole = parts.Count == 1 && parts[0].SameAs(r);
             int filter = c.Size == 1f && !c.Falling ? D2D.INTERPOLATION_NEAREST : D2D.INTERPOLATION_LINEAR;
-            int n = LightsArt.BulbCount;
+            int n = p.Art.BulbCount;
             for (int k = 0; k < parts.Count; k++)
             {
                 if (!whole)
@@ -664,6 +725,7 @@ namespace Mundaiis
         {
             ReleaseDevice();
             Native.DestroyWindow(Hwnd);
+            byHwnd.Remove(Hwnd);
         }
     }
 }

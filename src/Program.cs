@@ -77,6 +77,9 @@ namespace Mundaiis
         {
             world = new World(settings);
             Overlay.DisplayChanged = () => rebuild = true;
+            Overlay.CanGrab = (x, y) => world.CanPickUp(x, y);      // pine trees can be picked up and carried
+            Overlay.Grab = (x, y) => world.PickUp(x, y);
+            Overlay.LetGo = () => world.LetGo();
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             SystemEvents.SessionSwitch += OnSessionSwitch;
             BuildTray();
@@ -119,6 +122,9 @@ namespace Mundaiis
             if (shovelEvent.WaitOne(0)) world.CallShoveler();
 
             world.Step(dt);
+            // the snow takes the mouse only where the pointer is over a pine tree it can pick up
+            foreach (Overlay o in overlays)
+                o.TakeMouse(world.OverTree && o.Visible && o.Mon.Bounds.Contains(world.CursorX, world.CursorY));
 
             bool changed = world.Animating || world.Signature != lastSignature;
             lastSignature = world.Signature;
@@ -149,7 +155,7 @@ namespace Mundaiis
             }
             else
             {
-                nextDue = now + (world.Animating ? frameInterval : 0.05);   // nothing moving: check 20x a second
+                nextDue = now + (world.Animating || world.NearTree ? frameInterval : 0.05);   // nothing moving: check 20x a second (more often near a tree, to see the pointer reach it)
             }
         }
 

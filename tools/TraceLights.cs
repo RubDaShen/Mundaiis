@@ -1,13 +1,14 @@
-// Turns the flat-colour Christmas lights drawing (assets\textures-references\christmas-lights.png) into the
-// shapes the app draws (src\LightsArt.cs). Every pixel is sorted into one of the drawing's colours (listed
-// below with the part of the drawing each one belongs to: change them if the drawing's colours change);
-// a pixel where two colours blend takes the colour most of the pixels around it have, and colours that look
-// alike (the snow's highlights and the white bulb, say) go with the part they're in. The snow's outline and
-// the wire get bolder, so they still read at the lights' small size. Then the outline of each colour area is
-// traced along the pixel edges, simplified, and written out as C# data. Given a folder, it also saves
-// previews there: the shapes at the drawing's size, and at the size the app draws them at 175% scaling.
-// Run it with tools\trace-lights.cmd.
-//   usage: TraceLights <drawing.png> <out LightsArt.cs> [preview folder]
+// Turns the flat-colour Christmas lights drawings (assets\textures-references\christmas-lights.png, for a
+// window's top-left corner, and christmas-lights-2.png, for its top-right one) into the shapes the app draws
+// (src\LightsArt.cs). Every pixel is sorted into one of the drawings' colours (listed below with the part of
+// the drawing each one belongs to: change them if the drawings' colours change; a colour may come in a few
+// shades, and each drawing keeps the shade it uses most); a pixel where two colours blend takes the colour
+// most of the pixels around it have, and colours that look alike (the snow's highlights and the white bulb,
+// say) go with the part they're in. The snow's outline and the wire get bolder, so they still read at the
+// lights' small size. Then the outline of each colour area is traced along the pixel edges, simplified, and
+// written out as C# data. Given a folder, it also saves previews there: each drawing's shapes at its own size,
+// and at the size the app draws them at 175% scaling. Run it with tools\trace-lights.cmd.
+//   usage: TraceLights <out LightsArt.cs> <top-left drawing.png> <top-right drawing.png> [preview folder]
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -26,44 +27,46 @@ static class TraceLights
     const int Alike = 12;           // colours this close to each other look alike: the part around them decides
     const int Speck = 40;           // a bit of one part this small (pixels) inside another one is a blend, too
     const int Pad = 4;              // room round the drawing for the bolder lines
-    const float PreviewWide = 76f * 1.75f;   // about as wide as the app draws the lights at 175% scaling
+    const float PreviewWide = 76f * 1.75f;   // about as wide as the app draws the first drawing at 175% scaling
 
     // the parts of the drawing; the last four are the bulbs
     const int Outline = 0, Snow = 1, Wire = 2, Socket = 3, Red = 4, Gold = 5, Blue = 6, White = 7;
 
-    // the drawing's colours, and the part each one belongs to
-    static readonly Color[] Pal =
+    static Color C(int r, int g, int b) { return Color.FromArgb(r, g, b); }
+
+    // the drawings' colours (in all the shades they come in), and the part each one belongs to
+    static readonly Color[][] Pal =
     {
-        Color.FromArgb(0, 0, 0),           //  0 the snow's outline
-        Color.FromArgb(169, 247, 255),     //  1 snow
-        Color.FromArgb(129, 244, 255),     //  2 snow, in shade
-        Color.FromArgb(68, 241, 255),      //  3 snow, in deeper shade
-        Color.FromArgb(0, 234, 255),       //  4 snow, in the deepest shade
-        Color.FromArgb(190, 249, 255),     //  5 snow, lit
-        Color.FromArgb(223, 252, 255),     //  6 snow, brightly lit
-        Color.FromArgb(255, 255, 255),     //  7 snow, its highlights
-        Color.FromArgb(112, 50, 0),        //  8 the wire, and the rims of the bulbs' sockets
-        Color.FromArgb(177, 85, 0),        //  9 a socket
-        Color.FromArgb(236, 115, 0),       // 10 a socket, lit
-        Color.FromArgb(150, 68, 0),        // 11 a socket, in shade
-        Color.FromArgb(190, 0, 0),         // 12 the red bulb's rim
-        Color.FromArgb(255, 0, 0),         // 13 the red bulb
-        Color.FromArgb(255, 161, 163),     // 14 the red bulb, lit
-        Color.FromArgb(255, 229, 229),     // 15 the red bulb, its highlight
-        Color.FromArgb(253, 168, 0),       // 16 the gold bulb's rim
-        Color.FromArgb(255, 205, 0),       // 17 the gold bulb
-        Color.FromArgb(255, 184, 0),       // 18 the gold bulb, in shade
-        Color.FromArgb(255, 232, 100),     // 19 the gold bulb, lit
-        Color.FromArgb(255, 246, 201),     // 20 the gold bulb, its highlight
-        Color.FromArgb(0, 138, 201),       // 21 the blue bulb's rim
-        Color.FromArgb(0, 196, 255),       // 22 the blue bulb
-        Color.FromArgb(0, 168, 255),       // 23 the blue bulb, in shade
-        Color.FromArgb(107, 219, 255),     // 24 the blue bulb, lit
-        Color.FromArgb(193, 239, 255),     // 25 the blue bulb, its highlight
-        Color.FromArgb(201, 191, 159),     // 26 the white bulb's rim
-        Color.FromArgb(255, 255, 255),     // 27 the white bulb
-        Color.FromArgb(255, 246, 196),     // 28 the white bulb, in shade
-        Color.FromArgb(255, 251, 228),     // 29 the white bulb, its highlight
+        new[] { C(0, 0, 0) },                          //  0 the snow's outline
+        new[] { C(169, 247, 255) },                    //  1 snow
+        new[] { C(129, 244, 255) },                    //  2 snow, in shade
+        new[] { C(68, 241, 255) },                     //  3 snow, in deeper shade
+        new[] { C(0, 234, 255) },                      //  4 snow, in the deepest shade
+        new[] { C(190, 249, 255) },                    //  5 snow, lit
+        new[] { C(223, 252, 255) },                    //  6 snow, brightly lit
+        new[] { C(255, 255, 255) },                    //  7 snow, its highlights
+        new[] { C(112, 50, 0) },                       //  8 the wire, and the rims of the bulbs' sockets
+        new[] { C(177, 85, 0) },                       //  9 a socket
+        new[] { C(236, 115, 0) },                      // 10 a socket, lit
+        new[] { C(150, 68, 0) },                       // 11 a socket, in shade
+        new[] { C(190, 0, 0), C(198, 34, 34) },        // 12 the red bulb's rim
+        new[] { C(255, 0, 0) },                        // 13 the red bulb
+        new[] { C(255, 161, 163) },                    // 14 the red bulb, lit
+        new[] { C(255, 229, 229) },                    // 15 the red bulb, its highlight
+        new[] { C(253, 168, 0), C(255, 167, 0) },      // 16 the gold bulb's rim
+        new[] { C(255, 205, 0) },                      // 17 the gold bulb
+        new[] { C(255, 184, 0) },                      // 18 the gold bulb, in shade
+        new[] { C(255, 232, 100) },                    // 19 the gold bulb, lit
+        new[] { C(255, 246, 201) },                    // 20 the gold bulb, its highlight
+        new[] { C(0, 138, 201), C(0, 120, 202) },      // 21 the blue bulb's rim
+        new[] { C(0, 196, 255) },                      // 22 the blue bulb
+        new[] { C(0, 168, 255) },                      // 23 the blue bulb, in shade
+        new[] { C(107, 219, 255) },                    // 24 the blue bulb, lit
+        new[] { C(193, 239, 255) },                    // 25 the blue bulb, its highlight
+        new[] { C(201, 191, 159), C(219, 204, 178) },  // 26 the white bulb's rim
+        new[] { C(255, 255, 255) },                    // 27 the white bulb
+        new[] { C(255, 246, 196) },                    // 28 the white bulb, in shade
+        new[] { C(255, 251, 228) },                    // 29 the white bulb, its highlight
     };
     static readonly int[] PartOf =
     {
@@ -110,12 +113,43 @@ static class TraceLights
     const int Bulbs = 4;
     static readonly int[] GlowOf = { 13, 17, 22, 28 };   // each bulb's glow: the colour of its glass
 
+    /// One drawing, traced.
+    sealed class Drawing
+    {
+        public string Name, File;
+        public List<List<int[]>> Shapes = new List<List<int[]>>();
+        public int Left, Top, Right, Bottom;          // what it covers, in its own pixels
+        public Color[] Colours;                       // the shade of each of Pal's colours it uses
+        public int[] Classes;                         // its pixels' colours (with Pad round it), W x H
+        public int W, H;
+    }
+
     static int W, H;
 
     static void Main(string[] args)
     {
+        var drawings = new List<Drawing>();
+        string[] names = { "TopLeft", "TopRight" };
+        for (int k = 0; k < 2; k++) drawings.Add(Trace(names[k], args[1 + k]));
+        Write(args[0], drawings);
+        if (args.Length < 4) return;
+        float scale = PreviewWide / (drawings[0].Right - drawings[0].Left);
+        foreach (Drawing d in drawings)
+        {
+            Preview(Path.Combine(args[3], "lights_full_" + d.Name + ".png"), d, 1f, 1);
+            Preview(Path.Combine(args[3], "lights_small_" + d.Name + ".png"), d, scale, 4);
+            SaveClasses(Path.Combine(args[3], "lights_parts_" + d.Name + ".png"), d);
+        }
+    }
+
+    /// Traces one drawing (file) into shapes, following the plan.
+    static Drawing Trace(string name, string file)
+    {
+        var d = new Drawing();
+        d.Name = name;
+        d.File = Path.GetFileName(file);
         int[] cls;
-        using (var bmp = new Bitmap(args[0])) cls = Classify(bmp);
+        using (var bmp = new Bitmap(file)) cls = Classify(bmp, out d.Colours);
         // bolder lines: the snow's outline grows into the snow and out into the background; then the wire (which
         // lies on top of the snow) into the snow, its outline and the background
         cls = Grow(cls, 0, OutlineBoost, Snow, -1);
@@ -127,13 +161,16 @@ static class TraceLights
                 int i = y * W + x, a = cls[i - 1];
                 if (a != cls[i] && a == cls[i + 1] && a == cls[i - W] && a == cls[i + W]) cls[i] = a;
             }
+        d.Classes = cls;
+        d.W = W;
+        d.H = H;
 
         int x0 = W, y0 = H, x1 = -1, y1 = -1;
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
                 if (cls[y * W + x] >= 0) { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = Math.Max(y1, y); }
+        d.Left = x0 - Pad; d.Top = y0 - Pad; d.Right = x1 + 1 - Pad; d.Bottom = y1 + 1 - Pad;
 
-        var shapes = new List<List<int[]>>();
         int points = 0;
         foreach (int[] step in Plan)
         {
@@ -150,27 +187,27 @@ static class TraceLights
                 for (int k = 0; k < l.Length; k++) l[k] -= Pad;     // back to the drawing's own pixels
                 points += l.Length / 2;
             }
-            shapes.Add(loops);
+            d.Shapes.Add(loops);
         }
-        Console.WriteLine("drawing spans x " + (x0 - Pad) + "-" + (x1 - Pad) + ", y " + (y0 - Pad) + "-" + (y1 - Pad) + "; " + points + " points in all");
-        for (int s = 0; s < Plan.Length; s++) Console.WriteLine("  shape " + s + " (role " + Plan[s][0] + (Plan[s][2] >= 0 ? ", bulb " + Plan[s][2] : "") + "): " + shapes[s].Count + " outlines");
-
-        Write(args[1], shapes, x0 - Pad, y0 - Pad, x1 + 1 - Pad, y1 + 1 - Pad);
-        if (args.Length < 3) return;
-        Preview(Path.Combine(args[2], "lights_full.png"), shapes, 1f, 1, x0 - Pad, y0 - Pad, x1 + 1 - Pad, y1 + 1 - Pad);
-        Preview(Path.Combine(args[2], "lights_small.png"), shapes, PreviewWide / (x1 + 1 - x0), 4, x0 - Pad, y0 - Pad, x1 + 1 - Pad, y1 + 1 - Pad);
-        SaveClasses(Path.Combine(args[2], "lights_parts.png"), cls);
+        Console.WriteLine(d.File + ": spans x " + d.Left + "-" + (d.Right - 1) + ", y " + d.Top + "-" + (d.Bottom - 1) + "; " + points + " points in all");
+        var empty = new StringBuilder();
+        for (int s = 0; s < Plan.Length; s++) if (d.Shapes[s].Count == 0) empty.Append(" " + s);
+        if (empty.Length > 0) Console.WriteLine("  (nothing of shape" + empty + " in it)");
+        return d;
     }
 
     // ---- sorting the pixels into colours
 
-    /// The colour (Pal) of each pixel of the drawing, with room (Pad) round it; -1 where there's nothing.
-    static int[] Classify(Bitmap src)
+    /// The colour (Pal) of each pixel of the drawing, with room (Pad) round it; -1 where there's nothing. used:
+    /// the shade of each colour the drawing uses most.
+    static int[] Classify(Bitmap src, out Color[] used)
     {
         W = src.Width + 2 * Pad;
         H = src.Height + 2 * Pad;
         int[] argb = Read(src);
         var cls = new int[W * H];
+        var count = new int[Pal.Length][];
+        for (int c = 0; c < Pal.Length; c++) count[c] = new int[Pal[c].Length];
         for (int i = 0; i < cls.Length; i++) cls[i] = -1;
         for (int y = 0; y < src.Height; y++)
             for (int x = 0; x < src.Width; x++)
@@ -178,14 +215,23 @@ static class TraceLights
                 uint p = (uint)argb[y * src.Width + x];
                 if ((p >> 24) < 128) continue;
                 int r = (int)((p >> 16) & 255), g = (int)((p >> 8) & 255), b = (int)(p & 255);
-                int best = -2, bd = Solid * Solid + 1;
+                int best = -2, shade = 0, bd = Solid * Solid + 1;
                 for (int c = 0; c < Pal.Length; c++)
-                {
-                    int dr = r - Pal[c].R, dg = g - Pal[c].G, db = b - Pal[c].B, d = dr * dr + dg * dg + db * db;
-                    if (d < bd) { bd = d; best = c; }
-                }
+                    for (int k = 0; k < Pal[c].Length; k++)
+                    {
+                        int dr = r - Pal[c][k].R, dg = g - Pal[c][k].G, db = b - Pal[c][k].B, d = dr * dr + dg * dg + db * db;
+                        if (d < bd) { bd = d; best = c; shade = k; }
+                    }
                 cls[(y + Pad) * W + x + Pad] = best;            // -2: a blend of two colours
+                if (best >= 0) count[best][shade]++;
             }
+        used = new Color[Pal.Length];
+        for (int c = 0; c < Pal.Length; c++)
+        {
+            int most = 0;
+            for (int k = 1; k < Pal[c].Length; k++) if (count[c][k] > count[c][most]) most = k;
+            used[c] = Pal[c][most];
+        }
         FillBlends(cls);
 
         // specks: two colours of one part can blend into something close to a colour of another part (the blue
@@ -280,14 +326,20 @@ static class TraceLights
         for (int i = 0; i < cls.Length; i++) if (cls[i] == -2) cls[i] = -1;
     }
 
-    /// The colours that look like colour c (c among them).
+    /// The colours that look like colour c (c among them): some shade of theirs is close to some shade of its.
     static List<int> Alikes(int c)
     {
         var o = new List<int>();
         for (int e = 0; e < Pal.Length; e++)
         {
-            int dr = Pal[c].R - Pal[e].R, dg = Pal[c].G - Pal[e].G, db = Pal[c].B - Pal[e].B;
-            if (dr * dr + dg * dg + db * db <= Alike * Alike) o.Add(e);
+            bool near = false;
+            foreach (Color a in Pal[c])
+                foreach (Color b in Pal[e])
+                {
+                    int dr = a.R - b.R, dg = a.G - b.G, db = a.B - b.B;
+                    if (dr * dr + dg * dg + db * db <= Alike * Alike) near = true;
+                }
+            if (near) o.Add(e);
         }
         return o;
     }
@@ -329,56 +381,73 @@ static class TraceLights
 
     // ---- output
 
-    static void Write(string file, List<List<int[]>> shapes, int left, int top, int right, int bottom)
+    static void Write(string file, List<Drawing> drawings)
     {
         var sb = new StringBuilder();
         Action<string> L = s => sb.Append(s + "\r\n");
         L("namespace Mundaiis");
         L("{");
-        L("    /// The Christmas lights as shapes, traced from assets\\textures-references\\christmas-lights.png by");
-        L("    /// tools\\trace-lights.cmd (don't edit it by hand: trace the drawing again). Drawn in order, each shape is");
-        L("    /// one colour filling its outlines (x, y pairs in the drawing's pixels; an outline inside another one");
-        L("    /// cuts a hole in it). A bulb's shapes are marked with its number.");
-        L("    internal static class LightsArt");
+        L("    /// The Christmas lights as shapes, traced from the drawings in assets\\textures-references by");
+        L("    /// tools\\trace-lights.cmd (don't edit it by hand: trace the drawings again): " + drawings[0].File + ", for a");
+        L("    /// window's top-left corner, and " + drawings[1].File + ", for its top-right one. Drawn in order, each");
+        L("    /// shape is one colour filling its outlines (x, y pairs in the drawing's pixels; an outline inside");
+        L("    /// another one cuts a hole in it). A bulb's shapes are marked with its number.");
+        L("    internal sealed class LightsArt");
         L("    {");
-        L("        public const float Left = " + left + "f, Top = " + top + "f, Right = " + right + "f, Bottom = " + bottom + "f;   // what the drawing covers");
         L("        public const int Silhouette = 0, Snow = 1, Wire = 2, Glass = 3, Detail = 4;");
-        L("        public const int BulbCount = " + Bulbs + ";");
-        var roles = new StringBuilder(); var bulbs = new StringBuilder(); var cols = new StringBuilder(); var glows = new StringBuilder();
-        for (int s = 0; s < Plan.Length; s++)
-        {
-            if (s > 0) { roles.Append(", "); bulbs.Append(", "); cols.Append(", "); }
-            roles.Append(Plan[s][0]);
-            bulbs.Append(Plan[s][2]);
-            cols.Append(Hex(Pal[Plan[s][1]]));
-        }
-        for (int b = 0; b < Bulbs; b++) glows.Append((b > 0 ? ", " : "") + Hex(Pal[GlowOf[b]]));
-        L("        public static readonly int[] Roles = { " + roles + " };");
-        L("        public static readonly int[] Bulbs = { " + bulbs + " };   // which bulb each shape belongs to (-1: none)");
-        L("        public static readonly uint[] Colours = { " + cols + " };");
-        L("        public static readonly uint[] Glows = { " + glows + " };   // each bulb's glow");
-        L("        public static readonly short[][][] Shapes =");
+        L("        public readonly float Left, Top, Right, Bottom;   // what the drawing covers");
+        L("        public readonly int BulbCount;");
+        L("        public readonly int[] Roles, Bulbs;               // each shape's role, and which bulb it belongs to (-1: none)");
+        L("        public readonly uint[] Colours, Glows;            // each shape's colour; each bulb's glow");
+        L("        public readonly short[][][] Shapes;");
+        L("");
+        L("        LightsArt(float left, float top, float right, float bottom, int bulbCount, int[] roles, int[] bulbs,");
+        L("                  uint[] colours, uint[] glows, short[][][] shapes)");
         L("        {");
-        foreach (List<int[]> loops in shapes)
+        L("            Left = left; Top = top; Right = right; Bottom = bottom;");
+        L("            BulbCount = bulbCount; Roles = roles; Bulbs = bulbs; Colours = colours; Glows = glows; Shapes = shapes;");
+        L("        }");
+        foreach (Drawing d in drawings)
         {
-            L("            new short[][]");
-            L("            {");
-            foreach (int[] loop in loops)
+            var roles = new StringBuilder(); var bulbs = new StringBuilder(); var cols = new StringBuilder(); var glows = new StringBuilder();
+            for (int s = 0; s < Plan.Length; s++)
             {
-                var line = new StringBuilder("                new short[] {");
-                int col = line.Length;
-                for (int i = 0; i < loop.Length; i += 2)
-                {
-                    string pt = " " + loop[i] + "," + loop[i + 1] + (i + 2 < loop.Length ? "," : "");
-                    if (col + pt.Length > 118) { L(line.ToString()); line.Clear(); line.Append("                   "); col = line.Length; }
-                    line.Append(pt); col += pt.Length;
-                }
-                line.Append(" },");
-                L(line.ToString());
+                if (s > 0) { roles.Append(", "); bulbs.Append(", "); cols.Append(", "); }
+                roles.Append(Plan[s][0]);
+                bulbs.Append(Plan[s][2]);
+                cols.Append(Hex(d.Colours[Plan[s][1]]));
             }
-            L("            },");
+            for (int b = 0; b < Bulbs; b++) glows.Append((b > 0 ? ", " : "") + Hex(d.Colours[GlowOf[b]]));
+            L("");
+            L("        /// " + d.File);
+            L("        public static readonly LightsArt " + d.Name + " = new LightsArt(" + d.Left + "f, " + d.Top + "f, " + d.Right + "f, " + d.Bottom + "f, " + Bulbs + ",");
+            L("            new int[] { " + roles + " },");
+            L("            new int[] { " + bulbs + " },");
+            L("            new uint[] { " + cols + " },");
+            L("            new uint[] { " + glows + " },");
+            L("            new short[][][]");
+            L("            {");
+            foreach (List<int[]> loops in d.Shapes)
+            {
+                L("                new short[][]");
+                L("                {");
+                foreach (int[] loop in loops)
+                {
+                    var line = new StringBuilder("                    new short[] {");
+                    int col = line.Length;
+                    for (int i = 0; i < loop.Length; i += 2)
+                    {
+                        string pt = " " + loop[i] + "," + loop[i + 1] + (i + 2 < loop.Length ? "," : "");
+                        if (col + pt.Length > 118) { L(line.ToString()); line.Clear(); line.Append("                       "); col = line.Length; }
+                        line.Append(pt); col += pt.Length;
+                    }
+                    line.Append(" },");
+                    L(line.ToString());
+                }
+                L("                },");
+            }
+            L("            });");
         }
-        L("        };");
         L("    }");
         L("}");
         File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
@@ -389,9 +458,9 @@ static class TraceLights
         return "0x" + (0xFF000000u | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B).ToString("X8");
     }
 
-    static void Preview(string file, List<List<int[]>> shapes, float scale, int zoom, int left, int top, int right, int bottom)
+    static void Preview(string file, Drawing d, float scale, int zoom)
     {
-        int w = (int)Math.Ceiling((right - left) * scale) + 4, h = (int)Math.Ceiling((bottom - top) * scale) + 4;
+        int w = (int)Math.Ceiling((d.Right - d.Left) * scale) + 4, h = (int)Math.Ceiling((d.Bottom - d.Top) * scale) + 4;
         using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
         {
             using (Graphics g = Graphics.FromImage(bmp))
@@ -399,14 +468,14 @@ static class TraceLights
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.Clear(Color.FromArgb(27, 35, 53));
-                for (int s = 0; s < shapes.Count; s++)
+                for (int s = 0; s < d.Shapes.Count; s++)
                     using (var path = new GraphicsPath(FillMode.Alternate))
-                    using (var brush = new SolidBrush(Pal[Plan[s][1]]))
+                    using (var brush = new SolidBrush(d.Colours[Plan[s][1]]))
                     {
-                        foreach (int[] loop in shapes[s])
+                        foreach (int[] loop in d.Shapes[s])
                         {
                             var p = new PointF[loop.Length / 2];
-                            for (int i = 0; i < p.Length; i++) p[i] = new PointF(2f + (loop[2 * i] - left) * scale, 2f + (loop[2 * i + 1] - top) * scale);
+                            for (int i = 0; i < p.Length; i++) p[i] = new PointF(2f + (loop[2 * i] - d.Left) * scale, 2f + (loop[2 * i + 1] - d.Top) * scale);
                             path.AddPolygon(p);
                         }
                         if (path.PointCount > 0) g.FillPath(brush, path);
@@ -424,16 +493,16 @@ static class TraceLights
     }
 
     /// The parts each pixel was sorted into, in flat colours (to check the sorting).
-    static void SaveClasses(string file, int[] cls)
+    static void SaveClasses(string file, Drawing d)
     {
         Color[] look = { Color.Black, Color.FromArgb(150, 230, 255), Color.FromArgb(150, 80, 20), Color.FromArgb(255, 140, 0),
                          Color.Red, Color.Gold, Color.RoyalBlue, Color.Magenta };
-        using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+        using (var bmp = new Bitmap(d.W, d.H, PixelFormat.Format32bppArgb))
         {
-            for (int y = 0; y < H; y++)
-                for (int x = 0; x < W; x++)
+            for (int y = 0; y < d.H; y++)
+                for (int x = 0; x < d.W; x++)
                 {
-                    int c = cls[y * W + x];
+                    int c = d.Classes[y * d.W + x];
                     bmp.SetPixel(x, y, c < 0 ? Color.FromArgb(40, 44, 52) : look[PartOf[c]]);
                 }
             bmp.Save(file, ImageFormat.Png);

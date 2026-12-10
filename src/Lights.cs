@@ -7,20 +7,23 @@ using System.Runtime.InteropServices;
 
 namespace Mundaiis
 {
-    /// Christmas lights on a window's top-left corner: a string of cartoon bulbs wound round a cap of snow
-    /// that drapes over the corner (the drawing in assets\textures-references\christmas-lights.png, traced into
-    /// shapes in LightsArt). Each bulb twinkles slowly, in its own time: it dims a little and brightens again,
-    /// glowing softly as it does. The lights pop out of the corner when a window gets them, ride along with it,
-    /// and fall off, shrinking away, when it loses its snowy ledge (closed, minimised or maximised). The
-    /// window's own snow stays down behind the lights' snow, and drifts up against its end.
+    /// Christmas lights on one of a window's top corners: a string of cartoon bulbs wound round a cap of snow
+    /// that drapes over the corner (the drawings in assets\textures-references, christmas-lights.png for the
+    /// top-left corner and christmas-lights-2.png for the top-right one, traced into shapes in LightsArt). Each
+    /// bulb twinkles slowly, in its own time: it dims a little and brightens again, glowing softly as it does.
+    /// The lights pop out of the corner when a window gets them, ride along with it, and fall off, shrinking
+    /// away, when it loses its snowy ledge (closed, minimised or maximised). The window's own snow stays down
+    /// behind the lights' snow, and drifts up against its end.
     internal sealed class CornerLights
     {
-        public const float Wide = 76f;                        // how wide the lights are, in pixels at 100% scaling...
-        public const float CornerX = 255f, CornerY = 195f;    // ...and where the window's top-left corner goes, in the drawing's pixels
+        public const float Wide = 76f;                        // how big the lights are: the top-left drawing this wide, in pixels at 100% scaling (the top-right one to the same scale)
+        public static readonly LightsArt[] Art = { LightsArt.TopLeft, LightsArt.TopRight };   // the drawing for each top corner: left, right...
+        public static readonly float[] CornerX = { 255f, 572f }, CornerY = { 195f, 264f };   // ...and where the window's corner goes in it (in its pixels)
         const float Dim = 0.5f;                               // how far a bulb dims as it twinkles (0: never, 1: right down to its dimmed picture)
         const float GrowTime = 0.45f, FallTime = 1f;
 
         public readonly Surface Host;                         // the window's ledge
+        public readonly int Side;                             // which of its top corners: 0 left, 1 right
         public readonly LightsPicture Pic;
         public int Left, Top;                                 // where the picture sits on the screen
         public int Z;                                         // its place in the z-order: its window's
@@ -33,12 +36,13 @@ namespace Mundaiis
         double born, fellAt;
         float drop, dropSpeed;
 
-        public CornerLights(Surface host, Random rnd, double now)
+        public CornerLights(Surface host, int side, Random rnd, double now)
         {
             Host = host;
-            Pic = LightsPicture.For(host.Scale);
+            Side = side;
+            Pic = LightsPicture.For(side, host.Scale);
             born = now;
-            int n = LightsArt.BulbCount;
+            int n = Pic.Art.BulbCount;
             light = new float[n];
             rate = new double[n];
             phase = new double[n];
@@ -49,22 +53,27 @@ namespace Mundaiis
             }
             Place();
             Twinkle(now);
-            host.HoldDown(Pic.Hold);
+            host.HoldDown(side == 1, Pic.Hold);
         }
 
-        /// Whether a window (its ledge s, its rectangle r) has room for lights on its corner: it's wide enough
-        /// and tall enough for them.
-        public static bool Fits(Surface s, RECT r)
+        /// How big the drawings are drawn on a screen at this scaling: picture pixels per pixel of a drawing.
+        public static float SizeFor(float scale) { return Wide * scale / (Art[0].Right - Art[0].Left); }
+
+        /// Whether a window (its ledge s, its rectangle r) has room for lights on its top-left corner (side 0):
+        /// it's wide enough and tall enough for them; or on its top-right one (side 1) too: wide enough for both.
+        public static bool Fits(Surface s, RECT r, int side)
         {
-            float k = Wide * s.Scale / (LightsArt.Right - LightsArt.Left);
-            return r.Width >= (LightsArt.Right - CornerX) * k + 30f * s.Scale && r.Height >= (LightsArt.Bottom - CornerY) * k + 20f * s.Scale;
+            float k = SizeFor(s.Scale), sc = s.Scale;
+            float left = (Art[0].Right - CornerX[0]) * k, right = (CornerX[1] - Art[1].Left) * k;   // how far each reaches along the top edge...
+            float deep = (Art[side].Bottom - CornerY[side]) * k;                                    // ...and down the side
+            return r.Height >= deep + 20f * sc && r.Width >= (side == 0 ? left + 30f * sc : left + right + 20f * sc);
         }
 
         /// Keeps it on its window's corner (a window moves), and at that one's place in the z-order.
         public void Place()
         {
             Z = Host.Z;
-            Left = (int)Math.Round(Host.Left - Pic.CornerX);
+            Left = (int)Math.Round((Side == 0 ? Host.Left : Host.Right) - Pic.CornerX);
             Top = (int)Math.Round(Host.Top - Pic.CornerY);
         }
 
@@ -81,7 +90,7 @@ namespace Mundaiis
             Falling = true;
             fellAt = now;
             Z = -2;                                           // in front of everything while it falls
-            Host.HoldDown(null);
+            Host.HoldDown(Side == 1, null);
         }
 
         /// One frame: the bulbs twinkle; it pops in (out a little past full size and back), or falls.
@@ -127,9 +136,10 @@ namespace Mundaiis
         }
     }
 
-    /// The lights' picture at one scaling, painted once in code from LightsArt's shapes and shared by every
-    /// window's lights: the drawing itself; below it, each bulb on its own, a little darker (laid over the bulb
-    /// as it dims); and below those, each bulb's glow, a soft oval round it in its colour.
+    /// The picture of the lights for one top corner at one scaling, painted once in code from the shapes of
+    /// its drawing (LightsArt) and shared by every window's lights there: the drawing itself; below it, each
+    /// bulb on its own, a little darker (laid over the bulb as it dims); and below those, each bulb's glow, a
+    /// soft oval round it in its colour.
     internal sealed class LightsPicture
     {
         const int Margin = 2;                 // clear pixels round the drawing
@@ -137,6 +147,7 @@ namespace Mundaiis
         const float GlowReach = 4.5f;         // how far a bulb's glow reaches past its glass (pixels at 100%)...
         const float GlowAlpha = 0.6f;         // ...and how strong it is in the glass's middle
 
+        public readonly LightsArt Art;        // the drawing
         public readonly float Scale;
         public readonly int W, H;             // the drawing's size in the picture
         public readonly float CornerX, CornerY;   // where the window's corner goes in it
@@ -146,32 +157,34 @@ namespace Mundaiis
         public readonly float[] GlowCX, GlowCY;   // each bulb's glow: its middle in the drawing...
         public readonly int[] GlowX;          // ...and where its picture is in the atlas (along the bottom)
         public readonly int GlowY, GlowSize;
-        public readonly float[] Hold;         // how high above its window's top edge the lights' snow reaches, column by column from the window's left edge
+        public readonly float[] Hold;         // how high above its window's top edge the lights' snow reaches, column by column from the window's corner along the edge
         readonly float k;                     // picture pixels per pixel of the drawing
 
-        static readonly Dictionary<float, LightsPicture> made = new Dictionary<float, LightsPicture>();
+        static readonly Dictionary<float, LightsPicture>[] made = { new Dictionary<float, LightsPicture>(), new Dictionary<float, LightsPicture>() };
 
-        public static LightsPicture For(float scale)
+        /// The picture for top corner `side` (0 left, 1 right) at this scaling.
+        public static LightsPicture For(int side, float scale)
         {
             LightsPicture p;
-            if (!made.TryGetValue(scale, out p)) { p = new LightsPicture(scale); made[scale] = p; }
+            if (!made[side].TryGetValue(scale, out p)) { p = new LightsPicture(side, scale); made[side][scale] = p; }
             return p;
         }
 
-        LightsPicture(float scale)
+        LightsPicture(int side, float scale)
         {
+            Art = CornerLights.Art[side];
             Scale = scale;
-            float wide = LightsArt.Right - LightsArt.Left, high = LightsArt.Bottom - LightsArt.Top;
-            k = CornerLights.Wide * scale / wide;
+            float wide = Art.Right - Art.Left, high = Art.Bottom - Art.Top;
+            k = CornerLights.SizeFor(scale);
             W = (int)Math.Ceiling(wide * k) + 2 * Margin;
             H = (int)Math.Ceiling(high * k) + 2 * Margin;
-            CornerX = Margin + (CornerLights.CornerX - LightsArt.Left) * k;
-            CornerY = Margin + (CornerLights.CornerY - LightsArt.Top) * k;
-            int n = LightsArt.BulbCount;
+            CornerX = Margin + (CornerLights.CornerX[side] - Art.Left) * k;
+            CornerY = Margin + (CornerLights.CornerY[side] - Art.Top) * k;
+            int n = Art.BulbCount;
 
             // the drawing, and each bulb on its own, darker, stacked one below the other
             uint[] frames = Paint(n);
-            Hold = SnowLine();
+            Hold = SnowLine(side == 1);
 
             // each bulb's glow: an oval along the bulb, a little bigger than its glass
             Bulbs = new RECT[n];
@@ -201,7 +214,7 @@ namespace Mundaiis
             for (int i = 0; i < n; i++)
             {
                 GlowX[i] = i * (GlowSize + 1);
-                uint c = LightsArt.Glows[i];
+                uint c = Art.Glows[i];
                 float cr = ((c >> 16) & 255) / 255f, cg = ((c >> 8) & 255) / 255f, cb = (c & 255) / 255f;
                 float cos = (float)Math.Cos(angle[i]), sin = (float)Math.Sin(angle[i]), half = GlowSize * 0.5f;
                 for (int y = 0; y < GlowSize; y++)
@@ -217,15 +230,15 @@ namespace Mundaiis
             }
         }
 
-        /// One of LightsArt's shapes, placed in the picture (dy rows further down).
+        /// One of the drawing's shapes, placed in the picture (dy rows further down).
         GraphicsPath ArtShape(int s, float dy)
         {
             var path = new GraphicsPath(FillMode.Alternate);
-            foreach (short[] loop in LightsArt.Shapes[s])
+            foreach (short[] loop in Art.Shapes[s])
             {
                 var p = new PointF[loop.Length / 2];
                 for (int i = 0; i < p.Length; i++)
-                    p[i] = new PointF(Margin + (loop[2 * i] - LightsArt.Left) * k, dy + Margin + (loop[2 * i + 1] - LightsArt.Top) * k);
+                    p[i] = new PointF(Margin + (loop[2 * i] - Art.Left) * k, dy + Margin + (loop[2 * i + 1] - Art.Top) * k);
                 path.AddPolygon(p);
             }
             return path;
@@ -241,13 +254,13 @@ namespace Mundaiis
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.Clear(Color.Transparent);
-                    for (int s = 0; s < LightsArt.Shapes.Length; s++)
+                    for (int s = 0; s < Art.Shapes.Length; s++)
                     {
-                        if (LightsArt.Shapes[s].Length == 0) continue;
-                        uint c = LightsArt.Colours[s];
+                        if (Art.Shapes[s].Length == 0) continue;
+                        uint c = Art.Colours[s];
                         using (GraphicsPath p = ArtShape(s, 0f))
                         using (var b = new SolidBrush(Color.FromArgb((int)c))) g.FillPath(b, p);
-                        int bulb = LightsArt.Bulbs[s];
+                        int bulb = Art.Bulbs[s];
                         if (bulb < 0) continue;
                         var dark = Color.FromArgb((int)(((c >> 16) & 255) * Darker), (int)(((c >> 8) & 255) * Darker), (int)((c & 255) * Darker));
                         using (GraphicsPath p = ArtShape(s, (bulb + 1) * H))
@@ -265,9 +278,10 @@ namespace Mundaiis
         }
 
         /// How high above the window's top edge the lights' snow reaches, column by column from the window's
-        /// left edge, as far along the edge as it goes (where there's none, the window's snow may come as high
-        /// as it likes): the window's snow hides behind it.
-        float[] SnowLine()
+        /// corner along the edge (rightward from its left edge; leftward from its right one, for a top-right
+        /// corner), as far along the edge as it goes (where there's none, the window's snow may come as high as
+        /// it likes): the window's snow hides behind it.
+        float[] SnowLine(bool right)
         {
             var cover = new float[W * H];
             using (var bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
@@ -277,8 +291,8 @@ namespace Mundaiis
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.Clear(Color.Transparent);
-                    for (int s = 0; s < LightsArt.Shapes.Length; s++)
-                        if (LightsArt.Roles[s] == LightsArt.Snow && LightsArt.Shapes[s].Length > 0)
+                    for (int s = 0; s < Art.Shapes.Length; s++)
+                        if (Art.Roles[s] == LightsArt.Snow && Art.Shapes[s].Length > 0)
                             using (GraphicsPath p = ArtShape(s, 0f)) g.FillPath(Brushes.White, p);
                 }
                 var data = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, bmp.PixelFormat);
@@ -287,9 +301,9 @@ namespace Mundaiis
                 bmp.UnlockBits(data);
                 for (int i = 0; i < raw.Length; i++) cover[i] = ((uint)raw[i] >> 24) / 255f;
             }
-            int first = (int)Math.Round(CornerX), line = (int)Math.Round(CornerY);
+            int corner = (int)Math.Round(CornerX), line = (int)Math.Round(CornerY);
             var hold = new List<float>();
-            for (int x = Math.Max(0, first); x < W; x++)
+            for (int x = right ? Math.Min(W, corner) - 1 : Math.Max(0, corner); right ? x >= 0 : x < W; x += right ? -1 : 1)
             {
                 int top = -1;
                 for (int y = 0; y < line; y++) if (cover[y * W + x] >= 0.5f) { top = y; break; }
@@ -332,38 +346,47 @@ namespace Mundaiis
     internal sealed partial class World
     {
         public readonly List<CornerLights> Lights = new List<CornerLights>();    // every window's lights (and falling ones), to draw
-        readonly Dictionary<Surface, CornerLights> cornerLights = new Dictionary<Surface, CornerLights>();   // the ones on windows, by their ledge
+        readonly Dictionary<Surface, CornerLights>[] corners =                     // the ones on windows' top-left and top-right corners, by their ledge
+            { new Dictionary<Surface, CornerLights>(), new Dictionary<Surface, CornerLights>() };
         readonly List<CornerLights> fallingLights = new List<CornerLights>();
         readonly List<Surface> lightScratch = new List<Surface>();
 
-        /// Puts lights on the top-left corner of each window that has a snowy ledge and room for them, and
-        /// drops the ones whose window has lost either (or all of them, when the lights are switched off).
-        /// Called once the ledges are in place.
+        /// Puts lights on the top corners of each window that has a snowy ledge and room for them (on its
+        /// top-left corner; on its top-right one too if it's wide enough for both), and drops the ones whose
+        /// window has lost either (or all of them, when the lights are switched off). Called once the ledges
+        /// are in place.
         void ReconcileLights()
         {
             if (Settings.Lights)
                 foreach (Occluder o in Occluders)
                 {
                     Surface s;
-                    if (!windowSurfaces.TryGetValue(o.Hwnd, out s) || s.Dead || !CornerLights.Fits(s, o.Rect)) continue;
-                    CornerLights c;
-                    if (!cornerLights.TryGetValue(s, out c)) { c = new CornerLights(s, rnd, Time); cornerLights[s] = c; }
-                    c.SeenFrame = Frame;
+                    if (!windowSurfaces.TryGetValue(o.Hwnd, out s) || s.Dead) continue;
+                    for (int side = 0; side < 2; side++)
+                    {
+                        if (!CornerLights.Fits(s, o.Rect, side)) continue;
+                        CornerLights c;
+                        if (!corners[side].TryGetValue(s, out c)) { c = new CornerLights(s, side, rnd, Time); corners[side][s] = c; }
+                        c.SeenFrame = Frame;
+                    }
                 }
-            lightScratch.Clear();
-            foreach (var kv in cornerLights) if (kv.Value.SeenFrame != Frame) lightScratch.Add(kv.Key);
-            foreach (Surface s in lightScratch)
-            {
-                CornerLights c = cornerLights[s];
-                cornerLights.Remove(s);
-                c.Fall(Time);
-                fallingLights.Add(c);
-            }
             Lights.Clear();
-            foreach (CornerLights c in cornerLights.Values)
+            foreach (Dictionary<Surface, CornerLights> on in corners)
             {
-                c.Place();
-                Lights.Add(c);
+                lightScratch.Clear();
+                foreach (var kv in on) if (kv.Value.SeenFrame != Frame) lightScratch.Add(kv.Key);
+                foreach (Surface s in lightScratch)
+                {
+                    CornerLights c = on[s];
+                    on.Remove(s);
+                    c.Fall(Time);
+                    fallingLights.Add(c);
+                }
+                foreach (CornerLights c in on.Values)
+                {
+                    c.Place();
+                    Lights.Add(c);
+                }
             }
             for (int i = fallingLights.Count - 1; i >= 0; i--)
                 if (fallingLights[i].Gone) fallingLights.RemoveAt(i);
@@ -382,11 +405,20 @@ namespace Mundaiis
             return false;
         }
 
-        /// Where the pine trees on window ledge s may stand from (screen x): clear of its lights, if it has any.
-        float ClearOfLights(Surface s, float from, float halfTree)
+        /// Keeps the stretch of window ledge s where a pine tree's trunk may stand (from, to: screen x) clear of
+        /// the Christmas lights on its corners, if it has any (halfTree: half the tree's width).
+        void ClearOfLights(Surface s, float halfTree, ref float from, ref float to)
         {
             CornerLights c;
-            return cornerLights.TryGetValue(s, out c) ? Math.Max(from, c.Right + halfTree) : from;
+            if (corners[0].TryGetValue(s, out c)) from = Math.Max(from, c.Right + halfTree);
+            if (corners[1].TryGetValue(s, out c)) to = Math.Min(to, c.Left - halfTree);
+        }
+
+        void ForgetLights()
+        {
+            foreach (Dictionary<Surface, CornerLights> on in corners) on.Clear();
+            fallingLights.Clear();
+            Lights.Clear();
         }
     }
 }

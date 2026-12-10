@@ -46,7 +46,7 @@ namespace Mundaiis
         readonly int cornerR;
         readonly int[] profile;               // a branch: how far below Top its upper side runs, column by column
         readonly int baseCapPx;
-        float[] heldDown;                     // something stands on the ledge's left end (a window's Christmas lights): how high above the line the snow may come there, column by column
+        float[] heldLeft, heldRight;          // something stands on the ledge's ends (a window's Christmas lights): how high above the line the snow may come there, column by column from each end
 
         // A snowball that fell apart here: for a while its snow stands taller than the pile may (room: how much
         // taller, column by column). It starts out in the ball's shape, gives way under its own weight, and
@@ -122,8 +122,7 @@ namespace Mundaiis
                     }
                 }
                 if (profile != null) baseOff[i] = profile[Math.Min(i, profile.Length - 1)];
-                cap[i] = CapAt(i, w);
-                if (heldDown != null && i < heldDown.Length) cap[i] = Math.Min(cap[i], heldDown[i] + baseOff[i]);
+                cap[i] = HeldCap(i, w, baseOff[i]);
                 if (oldH != null)
                 {
                     int j = left + i - oldLeft;
@@ -154,22 +153,33 @@ namespace Mundaiis
             return capBase * (low + (1f - low) * Noise(i)) * taper;
         }
 
-        /// Something stands on the ledge's left end (a window's Christmas lights, with their own snow): the snow
-        /// there may come no higher than most[i] pixels above the line, column by column from the left end
-        /// (null: it's gone). Snow already higher packs down.
-        public void HoldDown(float[] most)
+        /// How deep the snow in column i (of w; the line dips `off` pixels there) may grow, held down by whatever
+        /// stands on the ledge's ends.
+        float HeldCap(int i, int w, int off)
         {
-            if (most == heldDown) return;
-            float[] was = heldDown;
-            heldDown = most;
+            float cap = CapAt(i, w);
+            if (heldLeft != null && i < heldLeft.Length) cap = Math.Min(cap, heldLeft[i] + off);
+            int j = w - 1 - i;
+            if (heldRight != null && j < heldRight.Length) cap = Math.Min(cap, heldRight[j] + off);
+            return cap;
+        }
+
+        /// Something stands on one end of the ledge (right: its right end; a window's Christmas lights, with their
+        /// own snow): the snow there may come no higher than most[k] pixels above the line, column by column from
+        /// that end (null: it's gone). Snow already higher packs down.
+        public void HoldDown(bool right, float[] most)
+        {
+            float[] was = right ? heldRight : heldLeft;
+            if (most == was) return;
+            if (right) heldRight = most; else heldLeft = most;
             int n = Math.Min(W, Math.Max(was != null ? was.Length : 0, most != null ? most.Length : 0));
-            for (int i = 0; i < n; i++)
+            for (int k = 0; k < n; k++)
             {
-                Cap[i] = CapAt(i, W);
-                if (most != null && i < most.Length) Cap[i] = Math.Min(Cap[i], most[i] + BaseOff[i]);
+                int i = right ? W - 1 - k : k;
+                Cap[i] = HeldCap(i, W, BaseOff[i]);
                 if (H[i] > Limit(i)) H[i] = Limit(i);
             }
-            MarkDirty(0, n - 1);
+            if (n > 0) MarkDirty(right ? W - n : 0, right ? W - 1 : n - 1);
         }
 
         float Noise(int i)

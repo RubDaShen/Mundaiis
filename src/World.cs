@@ -73,6 +73,8 @@ namespace Mundaiis
         const float TreeChance = 0.2f;                                               // ...gets this chance (0.2 = 1 in 5) to sprout a pine tree there (one on each)...
         const float TreeSnow = 3f;                                                   // ...once its snow is this deep on average (pixels at 100% scaling)
         const float TreeKnockSpeed = 800f;                                           // shaking a window back and forth this fast (pixels a second at 100%) knocks its tree off
+        const float TreeThrowSpeed = 1100f;                                          // letting go of a carried tree while moving it this fast (pixels a second at 100%) throws it: it flies off and shrinks away
+        const float TreeDropLimit = 160f;                                            // letting go of it higher than this above the ledge under it (pixels at 100%): it shrinks away as it falls
         const float SnowballStart = 14f;                                             // moving the pointer this far through a pile rolls up a snowball (pixels at 100%)...
         const float SnowballGrowth = 0.16f;                                          // ...which gets this many pixels wider for every pixel it rolls through deep snow (no limit: in thinner snow, a big one grows more slowly)
         const float SnowballLasts = 3f;                                              // a snowball left alone this many seconds (by the pointer and by other snowballs) slumps into a heap of snow
@@ -95,6 +97,11 @@ namespace Mundaiis
         public Flake[] Flakes = new Flake[0];
         public readonly List<PineTree> Trees = new List<PineTree>();         // every pine tree to draw, back to front
         readonly List<PineTree> sprouted = new List<PineTree>();             // the pine trees, on screens' floors and on windows
+        PineTree held;                                                       // the one the mouse pointer is carrying, if any...
+        int grabDX, grabDY, carriedX, carriedY;                              // ...where the pointer holds it (from its picture's corner), where the pointer was...
+        float carryVX, carryVY;                                              // ...and how fast it's carried (pixels a second, evened out)
+        public int CursorX, CursorY;                                         // where the mouse pointer's hot spot is (screen)
+        public bool OverTree, NearTree;                                      // it's over a pine tree it can pick up (the snow layer takes the mouse there); it's near one
         public double Time;
         public int Frame;
         public bool Animating;
@@ -147,6 +154,7 @@ namespace Mundaiis
             foreach (PineTree t in sprouted) foreach (Surface s in t.Tiers) s.Dead = true;
             sprouted.Clear();
             Trees.Clear();
+            held = null;
             windowSurfaces.Clear();
             floors.Clear();
             Surfaces.Clear();
@@ -155,9 +163,7 @@ namespace Mundaiis
             Shovelers.Clear();
             Tossed.Clear();
             Balls.Clear();
-            cornerLights.Clear();
-            fallingLights.Clear();
-            Lights.Clear();
+            ForgetLights();
             Displays.Clear();
             Displays.AddRange(list);
             Flakes = new Flake[0];
@@ -274,7 +280,11 @@ namespace Mundaiis
             Reconcile(dt);
             if (Time >= nextFullscreenCheck) { CheckFullscreen(); nextFullscreenCheck = Time + 0.5; }
             if (PointerHitsFlakes) pointer.Update(Displays); else pointer.Active = false;
+            POINT cursor;
+            if (Native.GetCursorPos(out cursor)) { CursorX = cursor.X; CursorY = cursor.Y; }
+            if (held != null) pointer.Active = false;     // carrying a tree, the pointer neither bats snowflakes nor rolls snowballs
             UpdateTrees(dt);
+            LookForTrees();
             UpdateLights(dt);
             UpdateSnowballs(dt);
             UpdateFlakes(dt);
@@ -960,7 +970,11 @@ namespace Mundaiis
             {
                 PineTree t = sprouted[i];
                 if (t.Gone) { sprouted.RemoveAt(i); continue; }
-                if (!t.Falling)
+                if (t.Held || t.Dropping)
+                {
+                    if (!Settings.Tree) { if (t == held) held = null; t.Fall(Time, 0f, t.DropSpeed); }
+                }
+                else if (!t.Falling)
                 {
                     Surface h = t.Host;
                     if (!Wanted(h) || h.Dead || t.BaseX < h.Left || t.BaseX >= h.Right)
@@ -1002,8 +1016,8 @@ namespace Mundaiis
             s.TreeRoll = Time + TreeEvery;
             if (d == null || R01() >= TreeChance || HasTree(s) || s.TotalSnow() < TreeSnow * s.Scale * s.W) return;
             var t = new PineTree(d, rnd, s, 0f, Time);
-            float margin = t.W * 0.5f + 12f * s.Scale;
-            float from = ClearOfLights(s, s.Left + margin, t.W * 0.5f), to = s.Right - margin;
+            float margin = t.W * 0.5f + 12f * s.Scale, from = s.Left + margin, to = s.Right - margin;
+            ClearOfLights(s, t.W * 0.5f, ref from, ref to);
             if (to <= from || s.Top - t.H < d.Bounds.Top) return;
             for (int tries = 0; tries < 6; tries++)
             {
@@ -1018,7 +1032,7 @@ namespace Mundaiis
 
         bool HasTree(Surface s)
         {
-            foreach (PineTree t in sprouted) if (t.Host == s && !t.Falling) return true;
+            foreach (PineTree t in sprouted) if (t.Host == s && !t.Falling && !t.Held && !t.Dropping) return true;
             return false;
         }
 
@@ -1058,11 +1072,13 @@ namespace Mundaiis
             return false;
         }
 
-        /// Grows and drops the trees, and shakes any that a quick swipe of the pointer runs into: it sways,
-        /// and its snow comes off.
+        /// Grows and drops the trees, carries the one the pointer holds, sets down the ones let go of, and shakes
+        /// any that a quick swipe of the pointer runs into: it sways, and its snow comes off.
         void UpdateTrees(float dt)
         {
             foreach (PineTree t in Trees) t.Animate(Time, dt);
+            if (held != null) Carry(dt);
+            for (int i = 0; i < Trees.Count; i++) if (Trees[i].Dropping) SetDown(i);
             if (pointer.Active)
             {
                 float speed = (float)Math.Sqrt(pointer.VX * pointer.VX + pointer.VY * pointer.VY);
@@ -1083,6 +1099,142 @@ namespace Mundaiis
                 }
             }
             foreach (PineTree t in Trees) t.UpdateSway(Time);
+        }
+
+        /// The pine tree the mouse pointer could pick up at screen point (x, y): the front-most one standing there
+        /// (not growing in, falling or carried), where no window in front of it hides it.
+        PineTree TreeAt(int x, int y)
+        {
+            if (!Settings.Tree) return null;
+            for (int i = Trees.Count - 1; i >= 0; i--)
+            {
+                PineTree t = Trees[i];
+                if (t.Standing && t.Covers(x, y) && !IsCovered(x, y, t.Z)) return t;
+            }
+            return null;
+        }
+
+        /// Whether the mouse pointer at screen point (x, y) is over a pine tree it can pick up.
+        public bool CanPickUp(int x, int y) { return held == null && TreeAt(x, y) != null; }
+
+        /// The left mouse button went down at screen point (x, y): picks up the pine tree there, if there's one.
+        /// Lifted off its ledge, it shakes its snow off.
+        public bool PickUp(int x, int y)
+        {
+            if (held != null) return false;
+            PineTree t = TreeAt(x, y);
+            if (t == null) return false;
+            foreach (Surface s in t.Tiers) if (s.HasSnow) Release(s, 1f, 0f, 0f);
+            t.PickUp();
+            held = t;
+            grabDX = x - t.Left;
+            grabDY = y - t.Top;
+            carriedX = x;
+            carriedY = y;
+            carryVX = carryVY = 0f;
+            OverTree = false;
+            return true;
+        }
+
+        /// The left mouse button came up (or the snow layer lost the mouse): lets go of the carried tree. Moving
+        /// fast, it's thrown: it flies off and shrinks away. Otherwise it drops onto the ledge under it, unless
+        /// that's too far down (or there's none): then it shrinks away as it falls.
+        public void LetGo()
+        {
+            PineTree t = held;
+            if (t == null) return;
+            held = null;
+            float sc = t.Scale, speed = (float)Math.Sqrt(carryVX * carryVX + carryVY * carryVY);
+            if (speed > TreeThrowSpeed * sc)
+            {
+                t.Fall(Time, carryVX * 0.6f, carryVY * 0.6f);
+                return;
+            }
+            float top;
+            Surface ledge = LedgeUnder(t, t.FootX, t.FootY, out top);
+            if (ledge == null || top - t.FootY > TreeDropLimit * sc) t.Fall(Time, carryVX * 0.3f, Math.Max(0f, carryVY) * 0.3f);
+            else t.Drop(ledge, Math.Max(0f, carryVY) * 0.5f);
+        }
+
+        /// The ledge a tree let go of with its foot at screen point (x, y) comes down on: the nearest one under its
+        /// foot (or one its foot is only a little way into: it's set down on that; on the screen the pointer is
+        /// on, its floor however far down into the taskbar its foot is) where trees may stand and no window in
+        /// front hides it (it falls on past one behind a window); null if there's none. top: its top.
+        Surface LedgeUnder(PineTree t, float x, float y, out float top)
+        {
+            Surface best = null;
+            top = float.MaxValue;
+            float into = 0.3f * t.H;
+            int xi = (int)Math.Floor(x);
+            for (int i = 0; i < floors.Count; i++)
+                Consider(floors[i], xi, Displays[i].Bounds.Contains(CursorX, CursorY) ? float.MinValue : y - into, ref best, ref top);
+            if (Settings.WindowTrees) foreach (Surface s in windowSurfaces.Values) Consider(s, xi, y - into, ref best, ref top);
+            return best;
+        }
+
+        void Consider(Surface s, int x, float from, ref Surface best, ref float top)
+        {
+            if (s.Dead || x < s.Left || x >= s.Right || s.Top < from || s.Top >= top || IsCovered(x, s.Top - 2, s.Z)) return;
+            best = s;
+            top = s.Top;
+        }
+
+        /// The carried tree follows the mouse pointer, leaning back the faster it goes.
+        void Carry(float dt)
+        {
+            PineTree t = held;
+            if (t.Falling) { held = null; return; }
+            float step = Math.Max(dt, 0.004f);
+            carryVX = MathX.Lerp(carryVX, (CursorX - carriedX) / step, 0.5f);
+            carryVY = MathX.Lerp(carryVY, (CursorY - carriedY) / step, 0.5f);
+            carriedX = CursorX;
+            carriedY = CursorY;
+            t.Carry(CursorX - grabDX, CursorY - grabDY, carryVX);
+        }
+
+        /// A tree let go of (Trees[i]) stands on its ledge once its foot gets down to it, with a little wobble.
+        /// If the ledge has gone, or isn't under it any more, it shrinks away as it falls instead. Put down on a
+        /// screen at another scaling, it takes that screen's size.
+        void SetDown(int i)
+        {
+            PineTree t = Trees[i];
+            Surface s = t.Target;
+            float x = t.FootX;
+            if (s == null || s.Dead || !Wanted(s) || x < s.Left || x >= s.Right) { t.Fall(Time, 0f, t.DropSpeed); return; }
+            if (t.FootY < s.Top) return;
+            float hit = t.DropSpeed / t.Scale;
+            Display d = DisplayAt((int)x, s.Top - 1);
+            if (s.Scale != t.Scale && d != null)
+            {
+                var n = new PineTree(d, rnd, s, x, Time);
+                n.SkipGrowing();
+                int k = sprouted.IndexOf(t);
+                if (k >= 0) sprouted[k] = n;
+                foreach (Surface b in t.Tiers) b.Dead = true;
+                Trees[i] = n;
+                t = n;
+            }
+            else t.Land(s, x, d);
+            t.Shake(Time, MathX.Clamp(0.2f + hit / 2500f, 0.2f, 0.7f), R01() < 0.5f ? -1f : 1f);
+        }
+
+        /// Notes whether the mouse pointer is over a pine tree it can pick up (the snow layer takes the mouse
+        /// there), or near one (the pointer is then looked at often, so it's noticed in time).
+        void LookForTrees()
+        {
+            OverTree = held == null && TreeAt(CursorX, CursorY) != null;
+            NearTree = false;
+            if (held != null || !Settings.Tree) return;
+            foreach (PineTree t in Trees)
+            {
+                if (!t.Standing) continue;
+                float reach = 40f * t.Scale;
+                if (CursorX >= t.Left - reach && CursorX < t.Left + t.W + reach && CursorY >= t.Top - reach && CursorY < t.Top + t.H + reach)
+                {
+                    NearTree = true;
+                    return;
+                }
+            }
         }
 
         /// The pointer ran into tree t at this speed, this high up on the screen (y): the branches where it hit
