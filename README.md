@@ -25,13 +25,14 @@ ball's shape for a moment, then gives way under its own weight and sinks into a 
 of the pile. Roll it off the end of a window and it drops (a long drop breaks it apart); jerk its
 window and it flies off.
 
-Each snowy window gets Christmas lights on its two top corners: on each, a string of cartoon bulbs
-(red, gold, blue and white) wound round a cap of snow that drapes over the corner. Somewhere along
-the top edge in between, one more string lies on a drift of snow (a narrow window gets only the
+Snowy windows get Christmas lights, one string at a time: every 15 seconds each window has a 1 in 5
+chance of getting another, until it has all three. One goes on each of its top corners, a string of
+cartoon bulbs (red, gold, blue and white) wound round a cap of snow that drapes over the corner, and
+one somewhere along the top edge in between, lying on a drift of snow (a narrow window gets only the
 corners, or only the left one). The bulbs twinkle slowly, each in its own time, dimming a little and
-brightening again with a soft glow. The lights pop out when a window appears, ride along when you
-move it, and fall off when it goes away. The window's own snow stays down behind the lights' snow and
-drifts up against it.
+brightening again with a soft glow. Each string pops out when it's put up, rides along when you move
+the window, and falls off when the window goes away. The window's own snow stays down behind the
+lights' snow and drifts up against it.
 
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down

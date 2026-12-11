@@ -382,10 +382,9 @@ namespace Mundaiis
         readonly List<WindowLights> fallingLights = new List<WindowLights>();
         readonly List<Surface> lightScratch = new List<Surface>();
 
-        /// Puts lights on each window that has a snowy ledge, in each spot it has room for (its top-left corner;
-        /// its top-right one too if it's wide enough for both; and in between if it's wider still), and drops
-        /// the ones whose window has lost either (or all of them, when the lights are switched off). Called once
-        /// the ledges are in place.
+        /// Puts lights up on the windows that have a snowy ledge, now and then, one string at a time (see Hang),
+        /// and drops the ones whose window has lost its ledge or room for them (or all of them, when the lights
+        /// are switched off). Called once the ledges are in place.
         void ReconcileLights()
         {
             if (Settings.Lights)
@@ -395,12 +394,13 @@ namespace Mundaiis
                     if (!windowSurfaces.TryGetValue(o.Hwnd, out s) || s.Dead) continue;
                     for (int spot = 0; spot < placed.Length; spot++)
                     {
-                        if (!WindowLights.Fits(s, o.Rect, spot)) continue;
                         WindowLights c;
-                        if (!placed[spot].TryGetValue(s, out c)) { c = new WindowLights(s, spot, rnd, Time); placed[spot][s] = c; }
-                        c.SeenFrame = Frame;
+                        if (placed[spot].TryGetValue(s, out c) && WindowLights.Fits(s, o.Rect, spot)) c.SeenFrame = Frame;
                     }
+                    Hang(s, o.Rect);
                 }
+            else
+                foreach (Surface s in windowSurfaces.Values) s.LightsRoll = -1;    // (switched on again, they start over: the first chance comes LightsEvery seconds later)
             Lights.Clear();
             foreach (Dictionary<Surface, WindowLights> on in placed)
             {
@@ -422,6 +422,29 @@ namespace Mundaiis
             for (int i = fallingLights.Count - 1; i >= 0; i--)
                 if (fallingLights[i].Gone) fallingLights.RemoveAt(i);
                 else Lights.Add(fallingLights[i]);
+        }
+
+        /// Every LightsEvery seconds window ledge s (its window's rectangle: r) gets its chance (LightsChance) to
+        /// have one more string of lights put up: in a spot it has none in yet and room for (its top-left corner,
+        /// its top-right one, or in between), picked at random. It pops in there.
+        void Hang(Surface s, RECT r)
+        {
+            if (s.LightsRoll < 0) { s.LightsRoll = Time + LightsEvery; return; }
+            if (Time < s.LightsRoll) return;
+            s.LightsRoll = Time + LightsEvery;
+            if (R01() >= LightsChance) return;
+            int free = 0;
+            for (int spot = 0; spot < placed.Length; spot++) if (!placed[spot].ContainsKey(s) && WindowLights.Fits(s, r, spot)) free++;
+            if (free == 0) return;
+            int pick = rnd.Next(free);
+            for (int spot = 0; spot < placed.Length; spot++)
+            {
+                if (placed[spot].ContainsKey(s) || !WindowLights.Fits(s, r, spot) || pick-- > 0) continue;
+                var c = new WindowLights(s, spot, rnd, Time);
+                c.SeenFrame = Frame;
+                placed[spot][s] = c;
+                return;
+            }
         }
 
         /// One frame of the lights: they twinkle, pop in, or fall.
