@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Mundaiis
 {
@@ -46,7 +47,10 @@ namespace Mundaiis
         readonly int cornerR;
         readonly int[] profile;               // a branch: how far below Top its upper side runs, column by column
         readonly int baseCapPx;
-        float[] heldLeft, heldRight;          // something stands on the ledge's ends (a window's Christmas lights): how high above the line the snow may come there, column by column from each end
+        // things standing on the ledge (a window's Christmas lights, with their own snow), by what they are: the
+        // snow under each may come no higher above the line than its Most, column by column from column From
+        sealed class Hold { public int From; public float[] Most; }
+        readonly Dictionary<object, Hold> holds = new Dictionary<object, Hold>();
 
         // A snowball that fell apart here: for a while its snow stands taller than the pile may (room: how much
         // taller, column by column). It starts out in the ball's shape, gives way under its own weight, and
@@ -154,32 +158,45 @@ namespace Mundaiis
         }
 
         /// How deep the snow in column i (of w; the line dips `off` pixels there) may grow, held down by whatever
-        /// stands on the ledge's ends.
+        /// stands on the ledge there.
         float HeldCap(int i, int w, int off)
         {
             float cap = CapAt(i, w);
-            if (heldLeft != null && i < heldLeft.Length) cap = Math.Min(cap, heldLeft[i] + off);
-            int j = w - 1 - i;
-            if (heldRight != null && j < heldRight.Length) cap = Math.Min(cap, heldRight[j] + off);
+            foreach (Hold h in holds.Values)
+            {
+                int k = i - h.From;
+                if (k >= 0 && k < h.Most.Length) cap = Math.Min(cap, h.Most[k] + off);
+            }
             return cap;
         }
 
-        /// Something stands on one end of the ledge (right: its right end; a window's Christmas lights, with their
-        /// own snow): the snow there may come no higher than most[k] pixels above the line, column by column from
-        /// that end (null: it's gone). Snow already higher packs down.
-        public void HoldDown(bool right, float[] most)
+        /// Something (who: a window's Christmas lights, with their own snow) stands on the ledge from column
+        /// `from` on: the snow there may come no higher than most[k] pixels above the line, column by column
+        /// (null: it's gone). Snow already higher packs down.
+        public void HoldDown(object who, int from, float[] most)
         {
-            float[] was = right ? heldRight : heldLeft;
-            if (most == was) return;
-            if (right) heldRight = most; else heldLeft = most;
-            int n = Math.Min(W, Math.Max(was != null ? was.Length : 0, most != null ? most.Length : 0));
-            for (int k = 0; k < n; k++)
+            Hold h;
+            holds.TryGetValue(who, out h);
+            if (h == null ? most == null : h.From == from && h.Most == most) return;
+            int a = int.MaxValue, b = int.MinValue;                 // the columns it held, and holds now
+            if (h != null) { a = h.From; b = h.From + h.Most.Length; }
+            if (most == null) holds.Remove(who);
+            else
             {
-                int i = right ? W - 1 - k : k;
+                if (h == null) { h = new Hold(); holds[who] = h; }
+                h.From = from;
+                h.Most = most;
+                a = Math.Min(a, from);
+                b = Math.Max(b, from + most.Length);
+            }
+            a = Math.Max(a, 0);
+            b = Math.Min(b, W);
+            for (int i = a; i < b; i++)
+            {
                 Cap[i] = HeldCap(i, W, BaseOff[i]);
                 if (H[i] > Limit(i)) H[i] = Limit(i);
             }
-            if (n > 0) MarkDirty(right ? W - n : 0, right ? W - 1 : n - 1);
+            if (b > a) MarkDirty(a, b - 1);
         }
 
         float Noise(int i)

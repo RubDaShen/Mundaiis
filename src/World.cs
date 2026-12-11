@@ -313,7 +313,7 @@ namespace Mundaiis
                 sig = sig * 31 + t.Left; sig = sig * 31 + t.Top; sig = sig * 31 + t.Z;
                 sig = sig * 31 + (long)Math.Round(t.Sway * 8f); sig = sig * 31 + (long)Math.Round(t.Size * 64f);
             }
-            foreach (CornerLights c in Lights)
+            foreach (WindowLights c in Lights)
             {
                 sig = sig * 31 + c.Left; sig = sig * 31 + c.Top; sig = sig * 31 + c.Z;
                 sig = sig * 31 + (long)Math.Round(c.Size * 64f);
@@ -1023,6 +1023,7 @@ namespace Mundaiis
             {
                 float x = from + R01() * (to - from);
                 if (IsCovered((int)x, s.Top - 2, s.Z) || IsCovered((int)x, s.Top - t.H / 2, s.Z)) continue;
+                if (InLights(s, x - t.W * 0.5f, x + t.W * 0.5f)) continue;
                 t.BaseX = x;
                 t.Place();
                 sprouted.Add(t);

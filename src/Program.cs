@@ -265,7 +265,7 @@ namespace Mundaiis
             windowTreesItem = new ToolStripMenuItem("On snowy windows too", null,
                 (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
             tree.DropDownItems.Add(windowTreesItem);
-            lightsItem = new ToolStripMenuItem("Christmas lights on window corners", null,
+            lightsItem = new ToolStripMenuItem("Christmas lights on windows", null,
                 (s, e) => { settings.Lights = !settings.Lights; Changed(); });
             snowballsItem = new ToolStripMenuItem("Roll snowballs with the mouse pointer", null,
                 (s, e) => { settings.Snowballs = !settings.Snowballs; Changed(); });

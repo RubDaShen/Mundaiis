@@ -587,14 +587,14 @@ namespace Mundaiis
         /// The Christmas lights on window ledge s's corner (the ones falling off are drawn at the very front).
         void DrawLightsOn(World w, Surface s, float ox, float oy, RECT b)
         {
-            List<CornerLights> lights = w.Lights;
+            List<WindowLights> lights = w.Lights;
             for (int i = 0; i < lights.Count; i++) if (lights[i].Host == s && !lights[i].Falling) DrawLights(w, lights[i], ox, oy, b);
         }
 
         /// A window's Christmas lights, with whatever windows stand in front of them cut away: each bulb's glow,
         /// under the picture; the picture; and over each bulb its dimmed picture, as strongly as its twinkle has
         /// it just now.
-        void DrawLights(World w, CornerLights c, float ox, float oy, RECT b)
+        void DrawLights(World w, WindowLights c, float ox, float oy, RECT b)
         {
             float x0, y0, x1, y1;
             c.Frame(out x0, out y0, out x1, out y1);
@@ -666,7 +666,7 @@ namespace Mundaiis
             foreach (LightsPicture p in lightPictures.Keys)
             {
                 bool used = false;
-                foreach (CornerLights c in w.Lights) if (c.Pic == p) { used = true; break; }
+                foreach (WindowLights c in w.Lights) if (c.Pic == p) { used = true; break; }
                 if (!used) deadLights.Add(p);
             }
             foreach (LightsPicture p in deadLights)

@@ -1,14 +1,15 @@
 // Turns the flat-colour Christmas lights drawings (assets\textures-references\christmas-lights.png, for a
-// window's top-left corner, and christmas-lights-2.png, for its top-right one) into the shapes the app draws
-// (src\LightsArt.cs). Every pixel is sorted into one of the drawings' colours (listed below with the part of
-// the drawing each one belongs to: change them if the drawings' colours change; a colour may come in a few
-// shades, and each drawing keeps the shade it uses most); a pixel where two colours blend takes the colour
-// most of the pixels around it have, and colours that look alike (the snow's highlights and the white bulb,
-// say) go with the part they're in. The snow's outline and the wire get bolder, so they still read at the
-// lights' small size. Then the outline of each colour area is traced along the pixel edges, simplified, and
-// written out as C# data. Given a folder, it also saves previews there: each drawing's shapes at its own size,
-// and at the size the app draws them at 175% scaling. Run it with tools\trace-lights.cmd.
-//   usage: TraceLights <out LightsArt.cs> <top-left drawing.png> <top-right drawing.png> [preview folder]
+// window's top-left corner, christmas-lights-2.png, for its top-right one, and christmas-lights-3.png, for its
+// top edge in between) into the shapes the app draws (src\LightsArt.cs). Every pixel is sorted into one of
+// the drawings' colours (listed below with the part of the drawing each one belongs to: change them if the
+// drawings' colours change; a colour may come in a few shades, and each drawing keeps the shade it uses
+// most); a pixel where two colours blend takes the colour most of the pixels around it have, and colours
+// that look alike (the snow's highlights and the white bulb, say) go with the part they're in. The snow's
+// outline and the wire get bolder, so they still read at the lights' small size. Then the outline of each
+// colour area is traced along the pixel edges, simplified, and written out as C# data. Given a folder, it
+// also saves previews there: each drawing's shapes at its own size, and at the size the app draws them at
+// 175% scaling. Run it with tools\trace-lights.cmd.
+//   usage: TraceLights <out LightsArt.cs> <top-left drawing.png> <top-right drawing.png> <in-between drawing.png> [preview folder]
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -49,7 +50,7 @@ static class TraceLights
         new[] { C(177, 85, 0) },                       //  9 a socket
         new[] { C(236, 115, 0) },                      // 10 a socket, lit
         new[] { C(150, 68, 0) },                       // 11 a socket, in shade
-        new[] { C(190, 0, 0), C(198, 34, 34) },        // 12 the red bulb's rim
+        new[] { C(190, 0, 0), C(198, 34, 34), C(202, 0, 0) },          // 12 the red bulb's rim
         new[] { C(255, 0, 0) },                        // 13 the red bulb
         new[] { C(255, 161, 163) },                    // 14 the red bulb, lit
         new[] { C(255, 229, 229) },                    // 15 the red bulb, its highlight
@@ -63,7 +64,7 @@ static class TraceLights
         new[] { C(0, 168, 255) },                      // 23 the blue bulb, in shade
         new[] { C(107, 219, 255) },                    // 24 the blue bulb, lit
         new[] { C(193, 239, 255) },                    // 25 the blue bulb, its highlight
-        new[] { C(201, 191, 159), C(219, 204, 178) },  // 26 the white bulb's rim
+        new[] { C(201, 191, 159), C(219, 204, 178), C(227, 222, 194) },   // 26 the white bulb's rim
         new[] { C(255, 255, 255) },                    // 27 the white bulb
         new[] { C(255, 246, 196) },                    // 28 the white bulb, in shade
         new[] { C(255, 251, 228) },                    // 29 the white bulb, its highlight
@@ -126,19 +127,23 @@ static class TraceLights
 
     static int W, H;
 
+    // the drawings, in the order they're given, and what each one is for
+    static readonly string[] Names = { "TopLeft", "TopRight", "Between" };
+    static readonly string[] Uses = { "a window's top-left corner", "its top-right one", "its top edge in between" };
+
     static void Main(string[] args)
     {
         var drawings = new List<Drawing>();
-        string[] names = { "TopLeft", "TopRight" };
-        for (int k = 0; k < 2; k++) drawings.Add(Trace(names[k], args[1 + k]));
+        for (int k = 0; k < Names.Length; k++) drawings.Add(Trace(Names[k], args[1 + k]));
         Write(args[0], drawings);
-        if (args.Length < 4) return;
+        if (args.Length <= Names.Length + 1) return;
+        string folder = args[Names.Length + 1];
         float scale = PreviewWide / (drawings[0].Right - drawings[0].Left);
         foreach (Drawing d in drawings)
         {
-            Preview(Path.Combine(args[3], "lights_full_" + d.Name + ".png"), d, 1f, 1);
-            Preview(Path.Combine(args[3], "lights_small_" + d.Name + ".png"), d, scale, 4);
-            SaveClasses(Path.Combine(args[3], "lights_parts_" + d.Name + ".png"), d);
+            Preview(Path.Combine(folder, "lights_full_" + d.Name + ".png"), d, 1f, 1);
+            Preview(Path.Combine(folder, "lights_small_" + d.Name + ".png"), d, scale, 4);
+            SaveClasses(Path.Combine(folder, "lights_parts_" + d.Name + ".png"), d);
         }
     }
 
@@ -388,10 +393,10 @@ static class TraceLights
         L("namespace Mundaiis");
         L("{");
         L("    /// The Christmas lights as shapes, traced from the drawings in assets\\textures-references by");
-        L("    /// tools\\trace-lights.cmd (don't edit it by hand: trace the drawings again): " + drawings[0].File + ", for a");
-        L("    /// window's top-left corner, and " + drawings[1].File + ", for its top-right one. Drawn in order, each");
-        L("    /// shape is one colour filling its outlines (x, y pairs in the drawing's pixels; an outline inside");
-        L("    /// another one cuts a hole in it). A bulb's shapes are marked with its number.");
+        L("    /// tools\\trace-lights.cmd (don't edit it by hand: trace the drawings again):");
+        for (int k = 0; k < drawings.Count; k++) L("    /// " + drawings[k].File + ", for " + Uses[k] + (k + 1 < drawings.Count ? ";" : "."));
+        L("    /// Drawn in order, each shape is one colour filling its outlines (x, y pairs in the drawing's pixels; an");
+        L("    /// outline inside another one cuts a hole in it). A bulb's shapes are marked with its number.");
         L("    internal sealed class LightsArt");
         L("    {");
         L("        public const int Silhouette = 0, Snow = 1, Wire = 2, Glass = 3, Detail = 4;");

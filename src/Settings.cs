@@ -13,7 +13,7 @@ namespace Mundaiis
         public bool Shoveler = true;
         public bool Tree = true;             // pine trees sprouting now and then along the snowy bottom of each screen...
         public bool WindowTrees = true;      // ...and on snowy windows too
-        public bool Lights = true;           // Christmas lights on the top-left corner of each snowy window
+        public bool Lights = true;           // Christmas lights on each snowy window: its top corners, and its top edge in between
         public bool Snowballs = true;        // moving the mouse pointer through a pile rolls up a snowball
         public bool HideInFullscreen = true;
         public bool HideFromCapture = false;

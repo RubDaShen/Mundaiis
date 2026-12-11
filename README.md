@@ -26,11 +26,12 @@ of the pile. Roll it off the end of a window and it drops (a long drop breaks it
 window and it flies off.
 
 Each snowy window gets Christmas lights on its two top corners: on each, a string of cartoon bulbs
-(red, gold, blue and white) wound round a cap of snow that drapes over the corner (a narrow window
-gets only the left one). The bulbs twinkle slowly, each in its own time, dimming a little and
-brightening again with a soft glow. The lights pop out of the corners when a window appears, ride
-along when you move it, and fall off when it goes away. The window's own snow stays down behind the
-lights' snow and drifts up against it.
+(red, gold, blue and white) wound round a cap of snow that drapes over the corner. Somewhere along
+the top edge in between, one more string lies on a drift of snow (a narrow window gets only the
+corners, or only the left one). The bulbs twinkle slowly, each in its own time, dimming a little and
+brightening again with a soft glow. The lights pop out when a window appears, ride along when you
+move it, and fall off when it goes away. The window's own snow stays down behind the lights' snow and
+drifts up against it.
 
 The taskbar is each screen's floor. If yours is set to hide itself, the snow settles along the
 bottom of the screen instead, rides up on the taskbar whenever it pops out, and goes back down
@@ -56,7 +57,7 @@ Works on Windows 10 and 11.
   - Wind: Calm, Breezy, Gusty
   - Snow piles up on windows / on the taskbar
   - Pine trees: show them or not; on snowy windows too
-  - Christmas lights on window corners
+  - Christmas lights on windows
   - Roll snowballs with the mouse pointer
   - Snow shoveler clears the taskbar, or call the snow shoveler now
   - Hide during full-screen apps (on by default, for games and videos)
@@ -84,8 +85,8 @@ typically uses well under 1% of the CPU.
 | `src/Shoveler.cs` | The snow shoveler: its skeleton, poses and shovelling |
 | `src/Pointer.cs` | The mouse pointer's outline, which snowflakes bump into and snowballs get pushed by |
 | `src/Snowball.cs` | Snowballs: rolling one up, rolling it along and growing it, slumping, and its picture |
-| `src/Lights.cs` | Christmas lights on windows' corners: placing them, their twinkle, and their picture |
-| `src/LightsArt.cs` | The Christmas lights as shapes, traced from `assets/textures-references/christmas-lights.png` (top-left corner) and `christmas-lights-2.png` (top-right) by `tools/trace-lights.cmd` |
+| `src/Lights.cs` | Christmas lights on windows: placing them on the corners and in between, their twinkle, and their pictures |
+| `src/LightsArt.cs` | The Christmas lights as shapes, traced from `assets/textures-references/christmas-lights.png` (top-left corner), `christmas-lights-2.png` (top-right) and `christmas-lights-3.png` (in between) by `tools/trace-lights.cmd` |
 | `src/PineTree.cs` | The pine tree: its picture, and the ledges along its branches that catch snow |
 | `src/PineArt.cs` | The cartoon pine tree as shapes, traced from `assets/textures-references/pine-tree.png` by `tools/trace-tree.cmd` |
 | `src/Overlay.cs` | The transparent click-through window and Direct2D drawing |
