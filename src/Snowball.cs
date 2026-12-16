@@ -101,7 +101,11 @@ namespace Mundaiis
                 if (asked[k]) return false;
                 asked[k] = true;
             }
-            ThreadPool.QueueUserWorkItem(delegate { Paint(k); });
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { Paint(k); }
+                catch (Exception e) { ErrorLog.Write(e); }     // (too big to paint, say: the ball keeps using a smaller picture)
+            });
             return false;
         }
 

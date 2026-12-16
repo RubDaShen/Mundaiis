@@ -20,7 +20,7 @@ namespace Mundaiis
         public bool Paused = false;
         public bool Welcomed = false;
 
-        static string Folder
+        internal static string Folder
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Mundaiis"); }
         }
@@ -121,6 +121,23 @@ namespace Mundaiis
                 }
                 catch (Exception) { }
             }
+        }
+
+        /// Mundaiis was set to start with Windows, then moved to another folder (or the copy that was set to is
+        /// gone): from now on it starts from here, so the setting keeps working. (Another copy that's still
+        /// there keeps it.)
+        public static void KeepStartupWorking()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
+                {
+                    string was = k == null ? null : k.GetValue(RunValueName) as string;
+                    if (was == null || File.Exists(was.Trim().Trim('"'))) return;
+                    k.SetValue(RunValueName, "\"" + System.Windows.Forms.Application.ExecutablePath + "\"");
+                }
+            }
+            catch (Exception) { }
         }
     }
 }

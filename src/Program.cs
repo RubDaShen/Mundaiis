@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -36,6 +37,11 @@ namespace Mundaiis
                 }
                 if (stop) return 0;
                 Native.EnableDpiAwareness();
+                // anything that goes wrong is noted in the error log, and the snow carries on (no error boxes)
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (s, e) => ErrorLog.Write(e.Exception);
+                AppDomain.CurrentDomain.UnhandledException += (s, e) => ErrorLog.Write(e.ExceptionObject as Exception);
+                Settings.KeepStartupWorking();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (var app = new SnowApp()) app.Run();
@@ -47,6 +53,29 @@ namespace Mundaiis
         static void Signal(string name)
         {
             try { using (EventWaitHandle e = EventWaitHandle.OpenExisting(name)) e.Set(); }
+            catch (Exception) { }
+        }
+    }
+
+    /// Notes what went wrong in %APPDATA%\Mundaiis\error.log, so a problem someone runs into can be looked into.
+    /// It stays small: past 256 KB it starts over, and a mistake that keeps happening is noted only now and then.
+    internal static class ErrorLog
+    {
+        static int count;
+
+        public static void Write(Exception e)
+        {
+            if (e == null) return;
+            int n = Interlocked.Increment(ref count);
+            if (n > 20 && n % 100 != 0) return;
+            try
+            {
+                Directory.CreateDirectory(Settings.Folder);
+                string path = Path.Combine(Settings.Folder, "error.log");
+                if (File.Exists(path) && new FileInfo(path).Length > 256 * 1024) File.Delete(path);
+                File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  Mundaiis " + Application.ProductVersion
+                    + ", " + Environment.OSVersion + " (" + n + " so far this run)\r\n" + e + "\r\n\r\n");
+            }
             catch (Exception) { }
         }
     }
@@ -69,6 +98,9 @@ namespace Mundaiis
         volatile bool rebuild = true;
         volatile bool locked;
         bool exiting;
+        bool fresh;                          // start everything afresh at the next rebuild (after something went wrong)
+        int troubles;                        // how many frames went wrong lately...
+        double lastTrouble = -100;           // ...and when the last one did
         double lastTick, nextDue, nextTopmost, refreshHz = 60, frameInterval = 1 / 60.0;
         int vsyncDiv = 1;
         long lastSignature = long.MinValue;
@@ -112,6 +144,25 @@ namespace Mundaiis
         }
 
         void Tick(double now)
+        {
+            try { Advance(now); }
+            catch (Exception e) { Trouble(e, now); }
+        }
+
+        /// Something went wrong in a frame: it's noted in the error log. The first time, everything starts
+        /// afresh (new snow windows, the snow and all on them cleared); while it keeps going wrong, frames come
+        /// further and further apart, so it can't keep the computer busy.
+        void Trouble(Exception e, double now)
+        {
+            ErrorLog.Write(e);
+            troubles = now - lastTrouble < 60.0 ? troubles + 1 : 1;
+            lastTrouble = now;
+            if (troubles == 1) { fresh = true; rebuild = true; }
+            nextDue = now + Math.Min(5.0, 0.2 * troubles);
+        }
+
+        /// One frame: the world moves on a step, and the snow windows are drawn (when anything changed).
+        void Advance(double now)
         {
             float dt = (float)Math.Max(0.001, Math.Min(0.1, now - lastTick));
             lastTick = now;
@@ -166,7 +217,8 @@ namespace Mundaiis
             // Windows also announces changes that leave the screens as they were, such as the taskbar
             // being set to hide itself (which only changes the work area). Nothing to rebuild then:
             // the snow, the piles and the shoveler all carry on.
-            if (overlays.Count == displays.Count && world.SameDisplays(displays)) return;
+            if (!fresh && overlays.Count == displays.Count && world.SameDisplays(displays)) return;
+            fresh = false;
             foreach (Overlay o in overlays) o.Dispose();
             overlays.Clear();
             world.OwnWindows.Clear();

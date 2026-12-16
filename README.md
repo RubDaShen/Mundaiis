@@ -48,8 +48,11 @@ Works on Windows 10 and 11.
 
 ## Using it
 
-- **Build:** double-click `build.cmd`. It creates `Mundaiis.exe` in the same folder. Nothing needs
-  to be installed first.
+- **Download:** get `Mundaiis.exe` from the [latest release](https://github.com/RubDaShen/Mundaiis/releases/latest).
+  It's a single file: nothing to install, and nothing else needed. Windows may warn that it comes from an
+  unknown publisher (it isn't code-signed): click **More info**, then **Run anyway**.
+- **Or build it yourself:** double-click `build.cmd`. It creates `Mundaiis.exe` in the same folder.
+  Nothing needs to be installed first.
 - **Start:** double-click `Mundaiis.exe`.
 - **Options:** right-click the snowflake icon in the system tray. On Windows 11 it may be hidden
   behind the `^` arrow next to the clock; drag it onto the taskbar to keep it handy.
@@ -67,16 +70,19 @@ Works on Windows 10 and 11.
   - Start with Windows
 - **Stop:** tray icon → Exit, or run `Mundaiis.exe --exit`.
 - **Shovel now:** run `Mundaiis.exe --shovel` while it's running.
+- **Uninstall:** untick Start with Windows, Exit, and delete `Mundaiis.exe` (and the `%APPDATA%\Mundaiis`
+  folder, which holds your settings).
 
 The snow layer never takes focus, and takes clicks only on a pine tree (to pick it up): everything else
 underneath works as usual.
-Settings are saved in `%APPDATA%\Mundaiis\settings.ini`.
+Settings are saved in `%APPDATA%\Mundaiis\settings.ini`. If anything ever goes wrong, Mundaiis notes it in
+`error.log` in the same folder and carries on.
 
 ## How it's built
 
 `build.cmd` uses the C# compiler that ships with Windows (.NET Framework 4.x) and closes a running
-copy first, so you can rebuild while it snows. Rendering uses Direct2D on the GPU; the app
-typically uses well under 1% of the CPU.
+copy first, so you can rebuild while it snows. Rendering uses Direct2D on the GPU; at the default
+snowfall the app keeps a few percent of one CPU core busy.
 
 | File | What it does |
 | --- | --- |

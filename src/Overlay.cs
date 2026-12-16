@@ -83,20 +83,24 @@ namespace Mundaiis
         {
             switch (msg)
             {
-                case Native.WM_NCHITTEST: return new IntPtr(MouseHere(h, lp) ? Native.HTCLIENT : Native.HTTRANSPARENT);
+                case Native.WM_NCHITTEST:
+                    try { return new IntPtr(MouseHere(h, lp) ? Native.HTCLIENT : Native.HTTRANSPARENT); }
+                    catch (Exception e) { Mishap(h, e); return new IntPtr(Native.HTTRANSPARENT); }
                 case Native.WM_MOUSEACTIVATE: return new IntPtr(Native.MA_NOACTIVATE);
                 case Native.WM_SETCURSOR:
                     if (hand == IntPtr.Zero) hand = Native.LoadCursor(IntPtr.Zero, new IntPtr(Native.IDC_HAND));
                     Native.SetCursor(hand);
                     return new IntPtr(1);
                 case Native.WM_LBUTTONDOWN:
-                    PressAt(h);
+                    try { PressAt(h); }
+                    catch (Exception e) { Mishap(h, e); }
                     return IntPtr.Zero;
                 case Native.WM_LBUTTONUP:
                     if (Native.GetCapture() == h) Native.ReleaseCapture();     // (losing the mouse lets go of the tree)
                     return IntPtr.Zero;
                 case Native.WM_CAPTURECHANGED:
-                    if (LetGo != null) LetGo();
+                    try { if (LetGo != null) LetGo(); }
+                    catch (Exception e) { Mishap(h, e); }
                     return IntPtr.Zero;
                 case Native.WM_ERASEBKGND: return new IntPtr(1);
                 case Native.WM_PAINT: Native.ValidateRect(h, IntPtr.Zero); return IntPtr.Zero;
@@ -140,6 +144,20 @@ namespace Mundaiis
             if (can != null && can(x, y)) return true;
             o.TakeMouse(false);
             return false;
+        }
+
+        /// Something went wrong handling the mouse on snow window h (Windows calls in here directly, so it mustn't
+        /// get out): it's noted in the error log, and the window lets the mouse through again.
+        static void Mishap(IntPtr h, Exception e)
+        {
+            ErrorLog.Write(e);
+            try
+            {
+                if (Native.GetCapture() == h) Native.ReleaseCapture();
+                Overlay o;
+                if (byHwnd.TryGetValue(h, out o)) o.TakeMouse(false);
+            }
+            catch (Exception) { }
         }
 
         /// The left button went down on snow window h: it picks up the tree under the pointer and keeps the mouse
