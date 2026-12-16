@@ -22,7 +22,7 @@ Mundaiis: hola mundo
 > Me pregunto dónde venderán bufandas\
 > Hace frío
 > 
-> - El Guía Autoproclamado se está congelando
+> — El Guía Autoproclamado se está congelando
 
 ## ¿Qué es Mundaiis?
 
