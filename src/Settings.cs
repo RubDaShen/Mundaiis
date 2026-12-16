@@ -19,6 +19,7 @@ namespace Mundaiis
         public bool HideFromCapture = false;
         public bool Paused = false;
         public bool Welcomed = false;
+        public string Language = "";         // the menu's language: "en" English, "es" Spanish, "" the one Windows is in (Spanish, or else English)
 
         internal static string Folder
         {
@@ -54,6 +55,7 @@ namespace Mundaiis
                         case "HideFromCapture": s.HideFromCapture = val == "1"; break;
                         case "Paused": s.Paused = val == "1"; break;
                         case "Welcomed": s.Welcomed = val == "1"; break;
+                        case "Language": s.Language = val == "en" || val == "es" ? val : ""; break;
                     }
                 }
             }
@@ -81,6 +83,7 @@ namespace Mundaiis
                     "HideFromCapture=" + Flag(HideFromCapture),
                     "Paused=" + Flag(Paused),
                     "Welcomed=" + Flag(Welcomed),
+                    "Language=" + Language,
                 });
             }
             catch (Exception) { }

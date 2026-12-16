@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -57,6 +58,22 @@ namespace Mundaiis
         }
     }
 
+    /// The words the app shows (its tray menu and messages), in English or Spanish.
+    internal static class Words
+    {
+        public static bool Spanish;
+
+        /// Picks the language: the one chosen in the menu ("en" or "es"), or else (none chosen yet) the one
+        /// Windows shows itself in, if it's Spanish, and English otherwise.
+        public static void Use(string chosen)
+        {
+            Spanish = chosen == "es" || (chosen != "en" && CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "es");
+        }
+
+        /// The English or the Spanish, whichever the app is showing.
+        public static string Of(string english, string spanish) { return Spanish ? spanish : english; }
+    }
+
     /// Notes what went wrong in %APPDATA%\Mundaiis\error.log, so a problem someone runs into can be looked into.
     /// It stays small: past 256 KB it starts over, and a mistake that keeps happening is noted only now and then.
     internal static class ErrorLog
@@ -94,6 +111,7 @@ namespace Mundaiis
         NotifyIcon tray;
         ContextMenuStrip menu;
         ToolStripMenuItem pauseItem, windowsItem, taskbarItem, treeItem, windowTreesItem, lightsItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
+        ToolStripMenuItem densityMenu, windMenu, treeMenu, shovelNowItem, shakeItem, languageMenu, englishItem, spanishItem, exitItem;
         ToolStripMenuItem[] densityItems, windItems;
         volatile bool rebuild = true;
         volatile bool locked;
@@ -108,6 +126,7 @@ namespace Mundaiis
         public SnowApp()
         {
             world = new World(settings);
+            Words.Use(settings.Language);
             Overlay.DisplayChanged = () => rebuild = true;
             Overlay.CanGrab = (x, y) => world.CanPickUp(x, y);      // pine trees can be picked up and carried
             Overlay.Grab = (x, y) => world.PickUp(x, y);
@@ -278,78 +297,79 @@ namespace Mundaiis
 
         void BuildTray()
         {
+            // (the items' words are put on them in RefreshMenu, each time the menu opens, in the language chosen)
             menu = new ContextMenuStrip();
             pauseItem = new ToolStripMenuItem("", null, (s, e) => TogglePause());
             menu.Items.Add(pauseItem);
             menu.Items.Add(new ToolStripSeparator());
 
-            var density = new ToolStripMenuItem("Snowfall");
-            string[] densityNames = { "Light", "Moderate", "Heavy", "Blizzard" };
-            densityItems = new ToolStripMenuItem[densityNames.Length];
-            for (int i = 0; i < densityNames.Length; i++)
+            densityMenu = new ToolStripMenuItem();
+            densityItems = new ToolStripMenuItem[4];
+            for (int i = 0; i < densityItems.Length; i++)
             {
                 int v = i;
-                densityItems[i] = new ToolStripMenuItem(densityNames[i], null, (s, e) => SetDensity(v));
-                density.DropDownItems.Add(densityItems[i]);
+                densityItems[i] = new ToolStripMenuItem("", null, (s, e) => SetDensity(v));
+                densityMenu.DropDownItems.Add(densityItems[i]);
             }
-            menu.Items.Add(density);
+            menu.Items.Add(densityMenu);
 
-            var wind = new ToolStripMenuItem("Wind");
-            string[] windNames = { "Calm", "Breezy", "Gusty" };
-            windItems = new ToolStripMenuItem[windNames.Length];
-            for (int i = 0; i < windNames.Length; i++)
+            windMenu = new ToolStripMenuItem();
+            windItems = new ToolStripMenuItem[3];
+            for (int i = 0; i < windItems.Length; i++)
             {
                 int v = i;
-                windItems[i] = new ToolStripMenuItem(windNames[i], null, (s, e) => { settings.Wind = v; Changed(); });
-                wind.DropDownItems.Add(windItems[i]);
+                windItems[i] = new ToolStripMenuItem("", null, (s, e) => { settings.Wind = v; Changed(); });
+                windMenu.DropDownItems.Add(windItems[i]);
             }
-            menu.Items.Add(wind);
+            menu.Items.Add(windMenu);
             menu.Items.Add(new ToolStripSeparator());
 
-            windowsItem = new ToolStripMenuItem("Snow piles up on windows", null,
-                (s, e) => { settings.PileOnWindows = !settings.PileOnWindows; Changed(); });
-            taskbarItem = new ToolStripMenuItem("Snow piles up on the taskbar", null,
-                (s, e) => { settings.PileOnTaskbar = !settings.PileOnTaskbar; Changed(); });
-            var tree = new ToolStripMenuItem("Pine trees");
-            treeItem = new ToolStripMenuItem("Show pine trees", null, (s, e) => { settings.Tree = !settings.Tree; Changed(); });
-            tree.DropDownItems.Add(treeItem);
-            tree.DropDownItems.Add(new ToolStripSeparator());
-            windowTreesItem = new ToolStripMenuItem("On snowy windows too", null,
-                (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
-            tree.DropDownItems.Add(windowTreesItem);
-            lightsItem = new ToolStripMenuItem("Christmas lights on windows", null,
-                (s, e) => { settings.Lights = !settings.Lights; Changed(); });
-            snowballsItem = new ToolStripMenuItem("Roll snowballs with the mouse pointer", null,
-                (s, e) => { settings.Snowballs = !settings.Snowballs; Changed(); });
-            fullscreenItem = new ToolStripMenuItem("Hide during full-screen apps", null,
-                (s, e) => { settings.HideInFullscreen = !settings.HideInFullscreen; Changed(); });
-            captureItem = new ToolStripMenuItem("Hide from screenshots && screen sharing", null, (s, e) =>
+            windowsItem = new ToolStripMenuItem("", null, (s, e) => { settings.PileOnWindows = !settings.PileOnWindows; Changed(); });
+            taskbarItem = new ToolStripMenuItem("", null, (s, e) => { settings.PileOnTaskbar = !settings.PileOnTaskbar; Changed(); });
+            treeMenu = new ToolStripMenuItem();
+            treeItem = new ToolStripMenuItem("", null, (s, e) => { settings.Tree = !settings.Tree; Changed(); });
+            treeMenu.DropDownItems.Add(treeItem);
+            treeMenu.DropDownItems.Add(new ToolStripSeparator());
+            windowTreesItem = new ToolStripMenuItem("", null, (s, e) => { settings.WindowTrees = !settings.WindowTrees; Changed(); });
+            treeMenu.DropDownItems.Add(windowTreesItem);
+            lightsItem = new ToolStripMenuItem("", null, (s, e) => { settings.Lights = !settings.Lights; Changed(); });
+            snowballsItem = new ToolStripMenuItem("", null, (s, e) => { settings.Snowballs = !settings.Snowballs; Changed(); });
+            fullscreenItem = new ToolStripMenuItem("", null, (s, e) => { settings.HideInFullscreen = !settings.HideInFullscreen; Changed(); });
+            captureItem = new ToolStripMenuItem("", null, (s, e) =>
             {
                 settings.HideFromCapture = !settings.HideFromCapture;
                 foreach (Overlay o in overlays) o.SetCaptureExcluded(settings.HideFromCapture);
                 Changed();
             });
-            shovelerItem = new ToolStripMenuItem("Snow shoveler clears the taskbar", null,
-                (s, e) => { settings.Shoveler = !settings.Shoveler; Changed(); });
+            shovelerItem = new ToolStripMenuItem("", null, (s, e) => { settings.Shoveler = !settings.Shoveler; Changed(); });
+            shovelNowItem = new ToolStripMenuItem("", null, (s, e) => world.CallShoveler());
+            shakeItem = new ToolStripMenuItem("", null, (s, e) => world.ShakeAll());
             menu.Items.Add(windowsItem);
             menu.Items.Add(taskbarItem);
-            menu.Items.Add(tree);
+            menu.Items.Add(treeMenu);
             menu.Items.Add(lightsItem);
             menu.Items.Add(snowballsItem);
             menu.Items.Add(shovelerItem);
-            menu.Items.Add(new ToolStripMenuItem("Call the snow shoveler now", null, (s, e) => world.CallShoveler()));
+            menu.Items.Add(shovelNowItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(fullscreenItem);
             menu.Items.Add(captureItem);
-            menu.Items.Add(new ToolStripMenuItem("Shake all the snow off", null, (s, e) => world.ShakeAll()));
+            menu.Items.Add(shakeItem);
             menu.Items.Add(new ToolStripSeparator());
-            startupItem = new ToolStripMenuItem("Start with Windows", null, (s, e) =>
+            languageMenu = new ToolStripMenuItem();
+            englishItem = new ToolStripMenuItem("English", null, (s, e) => SetLanguage("en"));
+            spanishItem = new ToolStripMenuItem("Español", null, (s, e) => SetLanguage("es"));
+            languageMenu.DropDownItems.Add(englishItem);
+            languageMenu.DropDownItems.Add(spanishItem);
+            menu.Items.Add(languageMenu);
+            startupItem = new ToolStripMenuItem("", null, (s, e) =>
             {
                 Settings.StartWithWindows = !Settings.StartWithWindows;
                 RefreshMenu();
             });
             menu.Items.Add(startupItem);
-            menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => Exit()));
+            exitItem = new ToolStripMenuItem("", null, (s, e) => Exit());
+            menu.Items.Add(exitItem);
             menu.Opening += (s, e) => RefreshMenu();
 
             tray = new NotifyIcon();
@@ -363,17 +383,41 @@ namespace Mundaiis
             {
                 settings.Welcomed = true;
                 settings.Save();
-                tray.ShowBalloonTip(8000, "It's snowing! \u2744",
-                    "Snow piles up on your windows and taskbar. Drag a window quickly to shake it off. " +
-                    "Right-click the snowflake in the tray for options.", ToolTipIcon.None);
+                tray.ShowBalloonTip(8000, Words.Of("It's snowing! \u2744", "¡Está nevando! \u2744"),
+                    Words.Of("Snow piles up on your windows and taskbar. Drag a window quickly to shake it off. " +
+                             "Right-click the snowflake in the tray for options.",
+                             "La nieve se acumula en tus ventanas y en la barra de tareas. Mueve una ventana rápido para " +
+                             "sacudirla. Haz clic derecho en el copo de nieve, junto al reloj, para ver las opciones."), ToolTipIcon.None);
             }
         }
 
+        /// Puts the menu's words on it, in the language chosen, and ticks what's switched on.
         void RefreshMenu()
         {
-            pauseItem.Text = settings.Paused ? "\u2744  Let it snow" : "Pause snowfall";
-            for (int i = 0; i < densityItems.Length; i++) densityItems[i].Checked = settings.Density == i;
-            for (int i = 0; i < windItems.Length; i++) windItems[i].Checked = settings.Wind == i;
+            pauseItem.Text = settings.Paused ? Words.Of("\u2744  Let it snow", "\u2744  Que nieve") : Words.Of("Pause snowfall", "Pausar la nevada");
+            densityMenu.Text = Words.Of("Snowfall", "Nevada");
+            string[] densityNames = Words.Spanish ? new[] { "Ligera", "Moderada", "Intensa", "Ventisca" } : new[] { "Light", "Moderate", "Heavy", "Blizzard" };
+            for (int i = 0; i < densityItems.Length; i++) { densityItems[i].Text = densityNames[i]; densityItems[i].Checked = settings.Density == i; }
+            windMenu.Text = Words.Of("Wind", "Viento");
+            string[] windNames = Words.Spanish ? new[] { "Suave", "Con brisa", "Con ráfagas" } : new[] { "Calm", "Breezy", "Gusty" };
+            for (int i = 0; i < windItems.Length; i++) { windItems[i].Text = windNames[i]; windItems[i].Checked = settings.Wind == i; }
+            windowsItem.Text = Words.Of("Snow piles up on windows", "La nieve se acumula en las ventanas");
+            taskbarItem.Text = Words.Of("Snow piles up on the taskbar", "La nieve se acumula en la barra de tareas");
+            treeMenu.Text = Words.Of("Pine trees", "Pinos");
+            treeItem.Text = Words.Of("Show pine trees", "Mostrar pinos");
+            windowTreesItem.Text = Words.Of("On snowy windows too", "También en ventanas con nieve");
+            lightsItem.Text = Words.Of("Christmas lights on windows", "Luces navideñas en las ventanas");
+            snowballsItem.Text = Words.Of("Roll snowballs with the mouse pointer", "Hacer bolas de nieve con el puntero del mouse");
+            shovelerItem.Text = Words.Of("Lucas clears the taskbar", "Lucas limpia la barra de tareas");
+            shovelNowItem.Text = Words.Of("Call Lucas now", "Llamar a Lucas ahora");
+            fullscreenItem.Text = Words.Of("Hide during full-screen apps", "Ocultar con apps en pantalla completa");
+            captureItem.Text = Words.Of("Hide from screenshots && screen sharing", "Ocultar en capturas y al compartir pantalla");
+            shakeItem.Text = Words.Of("Shake all the snow off", "Sacudir toda la nieve");
+            languageMenu.Text = Words.Of("Language (Idioma)", "Idioma (Language)");
+            englishItem.Checked = !Words.Spanish;
+            spanishItem.Checked = Words.Spanish;
+            startupItem.Text = Words.Of("Start with Windows", "Iniciar con Windows");
+            exitItem.Text = Words.Of("Exit", "Salir");
             windowsItem.Checked = settings.PileOnWindows;
             taskbarItem.Checked = settings.PileOnTaskbar;
             treeItem.Checked = settings.Tree;
@@ -386,7 +430,15 @@ namespace Mundaiis
             fullscreenItem.Checked = settings.HideInFullscreen;
             captureItem.Checked = settings.HideFromCapture;
             startupItem.Checked = Settings.StartWithWindows;
-            tray.Text = settings.Paused ? "Mundaiis (paused)" : "Mundaiis";
+            tray.Text = settings.Paused ? Words.Of("Mundaiis (paused)", "Mundaiis (en pausa)") : "Mundaiis";
+        }
+
+        /// The menu's language is chosen ("en" English, "es" Spanish): it shows in it from now on.
+        void SetLanguage(string language)
+        {
+            settings.Language = language;
+            Words.Use(language);
+            Changed();
         }
 
         void Changed()
@@ -411,7 +463,8 @@ namespace Mundaiis
         void Wake()
         {
             if (settings.Paused) TogglePause();
-            tray.ShowBalloonTip(4000, "Mundaiis", "It's already running. The snowflake is in your system tray.", ToolTipIcon.None);
+            tray.ShowBalloonTip(4000, "Mundaiis", Words.Of("It's already running. The snowflake is in your system tray.",
+                                                           "Ya está en marcha. El copo de nieve está junto al reloj."), ToolTipIcon.None);
         }
 
         void OnDisplaySettingsChanged(object sender, EventArgs e) { rebuild = true; }
