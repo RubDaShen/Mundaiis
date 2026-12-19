@@ -80,6 +80,8 @@ namespace Mundaiis
         public volatile bool GaveWay;
         /// Which land the pictures are of (see Scenes). After changing it, Nudge(true) has it shown right away.
         public volatile string Scene = Scenes.Meadow;
+        /// Which course its sun and moon take (see Daylight). After changing it, Nudge(true) has it shown right away.
+        public volatile int SunPath = Daylight.Across;
         /// A scene that could not be opened, so that the meadow was painted in its place; the app is to go
         /// back to the meadow and say so.
         public volatile string Failed;
@@ -478,7 +480,7 @@ namespace Mundaiis
                 painter = new LandPainter(ground, new BlockArt());
                 painting = painter;
                 if (stop) return;
-                Daylight light = Daylight.Now(ground.Sunrise, ground.Tilt);
+                Daylight light = Daylight.Now(ground.Sunrise, ground.Tilt, SunPath);
                 // Pictures are saved under two names in turn: a new name each time makes sure Windows takes
                 // the new picture, and the one it is showing is never written over.
                 string showing;

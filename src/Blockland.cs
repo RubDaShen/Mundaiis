@@ -133,11 +133,11 @@ namespace Mundaiis
         /// A land read from a file stops short at its edges: within this many blocks of them it melts into the
         /// mist, so that the edge is never seen. (0 here: this land is ringed by its own mountains.)
         public float EdgeMist;
-        /// Which way the sun comes up, seen from the eye. 0: this land's own way, straight ahead through the
-        /// pass, its path leaning over to the left. A land brought in from a world of blocks says where that
-        /// world's east is: 1 straight ahead of the eye, 2 to the right, 3 behind the eye, 4 to the left. Its
-        /// sun and moon cross the picture in an arch, and come up at the side where east is (at the right, if
-        /// east is ahead or behind). (See Daylight.)
+        /// Where the land's east is, seen from the eye: where its sun and moon come up, on the courses that
+        /// go by it (see Daylight). A land brought in from a world of blocks says where that world's east is:
+        /// 1 straight ahead of the eye, 2 to the right, 3 behind the eye, 4 to the left. 0: the land does not
+        /// say (this one, the meadow, and a land brought in before the files told); its east is then taken
+        /// to be at the right.
         public int Sunrise;
         /// The land in squares of eight cells by eight: how high the highest block in each stands (its top).
         /// A ray of light that keeps above that crosses the whole square freely.

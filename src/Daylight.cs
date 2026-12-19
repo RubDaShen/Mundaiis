@@ -6,22 +6,32 @@ namespace Mundaiis
     /// bright their light is and what colour, the colours of the sky and of the haze in the air, and how the
     /// picture is taken (how much light is let in, how rich the colours come out).
     ///
-    /// The day is a plain one, the same all year. Over the meadow, the app's own land, the sun comes up
-    /// straight ahead of the picture, through the pass between the mountains, climbs leaning over to the left,
-    /// and goes down behind the eye; the moon is straight across the sky from it. Over a land brought in
-    /// from a world of blocks the sun crosses the picture instead, in an arch: up at the side where that
-    /// world's east is, highest in the middle, a little under the picture's top, and down at the other
-    /// side; and the moon follows it the same way half a day later, so that whichever of them is up is in
-    /// the picture (see Blockland.Sunrise). Its light there keeps the colours of the hour, as if it climbed
-    /// as high as that world's own sun does, which passes straight overhead. Either way the hours are that
-    /// world's: the sun is up from about a quarter past five in the morning till a quarter to seven in the
-    /// evening.
+    /// The day is a plain one, the same all year, and its hours are those of a world of blocks: the sun is
+    /// up from about a quarter past five in the morning till a quarter to seven in the evening. Which way
+    /// the sun and the moon go across the sky is the person's to choose (the menu's "Path of the sun and
+    /// moon"), one of three courses:
+    ///
+    /// Across: in an arch across the picture. The sun comes up at one side of the picture, stands highest
+    /// in the middle, a little under the picture's top, and goes down at the other side; and the moon
+    /// follows it the same way half a day later, so that whichever of them is up is in the picture. They
+    /// come up at the side where the land's east is (see Blockland.Sunrise). The light keeps the colours of
+    /// the hour, as if the sun climbed as high as it does on the other two courses.
+    ///
+    /// Overhead: as in a world of blocks. Up in the land's east, straight overhead at noon, down in the
+    /// west; and the moon straight across the sky from the sun.
+    ///
+    /// Ahead: up straight ahead of the eye, in the middle of the picture (over the meadow, the app's own
+    /// land: through the pass between the mountains), straight up from there to overhead at noon, and
+    /// down behind the eye; and the moon straight across the sky from the sun, so that it too comes up in
+    /// the middle of the picture, as the sun goes down.
     internal sealed class Daylight
     {
+        /// The courses the sun and the moon can take (see above).
+        public const int Across = 0, Overhead = 1, Ahead = 2;
+
         const float Rad = 0.0174532925f;
-        const float Aim = 3.5f * Rad;                // over the meadow: how far right of straight ahead the sun comes up
-        const float Lean = 32f * Rad;                // ...and how far its path leans over from passing straight overhead
-        const float Crest = 21.2f;                   // over a land from a world of blocks: how far above the middle of the picture the sun stands at noon, in degrees (a little under the picture's top)
+        const float Aim = 3.5f * Rad;                // on the course Ahead, over a land that does not say where its east is (the meadow): how far right of straight ahead the sun comes up (there: in the pass)
+        const float Crest = 21.2f;                   // on the course Across: how far above the middle of the picture the sun stands at noon, in degrees (a little under the picture's top)
         const float Aside = 34f * Rad;               // ...and how far to either side of straight ahead it comes up and goes down (just inside the picture)
         const float FillMore = 0.6f;                 // ...and how much more the sky's own light counts for there by day (see below)
         /// Far-off hills ring the land, this far away (how high they stand is the land's to say: see
@@ -33,10 +43,11 @@ namespace Mundaiis
         /// third this many blocks up.
         public const float MistDeep = 11f;
 
-        public readonly int Sunrise;                         // which way the sun comes up over this land (see Blockland.Sunrise)
+        public readonly int Course;                          // which course the sun and the moon take: Across, Overhead or Ahead
+        public readonly int Sunrise;                         // where the sun comes up over this land (see Blockland.Sunrise)
         public readonly float Tilt;                          // how far up from level the land's eye looks, in degrees (see Blockland.Tilt)
-        public readonly float RiseX, RiseZ;                  // along the ground, toward the side the sun comes up on (over the meadow: toward sunrise)
-        public readonly float NoonX, NoonY, NoonZ;           // square to that and to the line below (over the meadow: toward the noon sun)
+        public readonly float RiseX, RiseZ;                  // along the ground, toward the side the sun comes up on (on the courses Overhead and Ahead: toward sunrise)
+        public readonly float NoonX, NoonY, NoonZ;           // square to that and to the line below (on those two: toward the noon sun, straight up)
         public readonly float AxisX, AxisY, AxisZ;           // the line the whole sky turns about
 
         public readonly float Hour;
@@ -69,43 +80,52 @@ namespace Mundaiis
         public readonly float Glow;                          // how strongly very bright things spread a glow round themselves
         readonly float zenR, zenG, zenB, horR, horG, horB, tintR, tintG, tintB, glareR, glareG, glareB, low, halo, moonHalo, sunFlat;
 
-        /// The light at an hour of the day (0 to 24) over the meadow, with the clouds drifted that many blocks.
-        public Daylight(double hour, double drift) : this(hour, drift, 0, 0f) { }
+        /// The light at an hour of the day (0 to 24), with the clouds drifted that many blocks: for asking
+        /// what hour of the day it is like (see Changing), which is the same for every land and course.
+        public Daylight(double hour, double drift) : this(hour, drift, 0, 0f, Across) { }
 
         /// The same light with the clouds drifted another way.
-        public Daylight Drifted(double drift) { return new Daylight(Hour, drift, Sunrise, Tilt); }
+        public Daylight Drifted(double drift) { return new Daylight(Hour, drift, Sunrise, Tilt, Course); }
 
         /// The light at an hour of the day (0 to 24) over a land where the sun comes up `sunrise` way (see
-        /// Blockland.Sunrise) and whose eye looks `tilt` degrees up from level, with the clouds drifted that
-        /// many blocks.
-        public Daylight(double hour, double drift, int sunrise, float tilt)
+        /// Blockland.Sunrise) and whose eye looks `tilt` degrees up from level, with the sun and the moon on
+        /// `course` (Across, Overhead or Ahead) and the clouds drifted that many blocks.
+        public Daylight(double hour, double drift, int sunrise, float tilt, int course)
         {
-            Sunrise = sunrise; Tilt = tilt;
+            Sunrise = sunrise; Tilt = tilt; Course = course == Overhead || course == Ahead ? course : Across;
             // The sun goes round a circle in the sky, and the moon half a day behind it: `reach` from the
-            // circle's middle, and `from` round it already as it comes over the horizon. Over the meadow the
-            // circle is the widest there is, right round the sky.
-            bool arch = sunrise >= 1 && sunrise <= 4;
+            // circle's middle, and `from` round it already as it comes over the horizon. On the courses
+            // Overhead and Ahead the circle is the widest there is, right round the sky and straight overhead.
+            bool arch = Course == Across;
             double reach = Math.PI * 0.5, from = 0.0;
             float midY = 0f, midZ = 0f;
             if (arch)
             {
-                // Over a land from a world of blocks: an arch across the picture. The circle's middle is
-                // straight ahead, about on the horizon, and what of the circle is over the horizon is in
-                // the picture: its top a little under the picture's, its ends just inside the picture's sides.
+                // An arch across the picture. The circle's middle is straight ahead, about on the horizon,
+                // and what of the circle is over the horizon is in the picture: its top a little under the
+                // picture's, its ends just inside the picture's sides.
                 double crest = (tilt + Crest) * Rad;
                 crest = crest < 18.0 * Rad ? 18.0 * Rad : (crest > 55.0 * Rad ? 55.0 * Rad : crest);
                 double dip = Math.Atan((Math.Cos(crest) - Math.Cos(Aside)) / Math.Sin(crest));
                 reach = crest + dip;
                 from = Math.Asin(Math.Tan(dip) / Math.Tan(reach));
-                RiseX = sunrise == 4 ? -1f : 1f; RiseZ = 0f;        // (up at the side where east is; at the right if east is ahead or behind)
+                RiseX = sunrise == 4 ? -1f : 1f; RiseZ = 0f;        // (up at the side where east is; at the right if east is ahead or behind, or the land does not say)
                 NoonX = 0f; NoonY = (float)Math.Cos(dip); NoonZ = (float)Math.Sin(dip);
                 midY = -(float)Math.Sin(dip); midZ = (float)Math.Cos(dip);
             }
+            else if (Course == Overhead)
+            {
+                // up in the east (at the right, if the land does not say where its east is)
+                RiseX = sunrise == 4 ? -1f : (sunrise == 1 || sunrise == 3 ? 0f : 1f);
+                RiseZ = sunrise == 1 ? 1f : (sunrise == 3 ? -1f : 0f);
+                NoonX = 0f; NoonY = 1f; NoonZ = 0f;
+            }
             else
             {
-                RiseX = (float)Math.Sin(Aim); RiseZ = (float)Math.Cos(Aim);
-                float s = (float)Math.Sin(Lean), c = (float)Math.Cos(Lean);
-                NoonX = -s * RiseZ; NoonY = c; NoonZ = s * RiseX;
+                // up straight ahead
+                float aim = sunrise == 0 ? Aim : 0f;
+                RiseX = (float)Math.Sin(aim); RiseZ = (float)Math.Cos(aim);
+                NoonX = 0f; NoonY = 1f; NoonZ = 0f;
             }
             AxisX = -RiseZ * NoonY; AxisY = RiseZ * NoonX - RiseX * NoonZ; AxisZ = RiseX * NoonY;
 
@@ -132,7 +152,7 @@ namespace Mundaiis
             else { FlatX = RiseX; FlatZ = RiseZ; }           // (straight overhead, or straight underfoot)
 
             // How high the sun stands, for the colours of the hour: 1 overhead, 0 on the horizon, below 0 under
-            // it. (Over a land from a world of blocks: as high as that world's own sun would stand by now.)
+            // it. (On the course Across: as high as it would stand by now on the other two.)
             float h = arch ? (float)Math.Sin(turn) : SunY;
             Height = h;
             float day = h > 0f ? Grain.Smooth(0f, 0.34f, h) : 0f, night = h < 0f ? Grain.Smooth(0f, -0.24f, h) : 0f;
@@ -162,7 +182,7 @@ namespace Mundaiis
                 KeyX = SunX; KeyY = SunY; KeyZ = SunZ;
                 KeyR = 1.42f * up * (float)Math.Exp(-0.040f * air); KeyG = 1.35f * up * (float)Math.Exp(-0.118f * air); KeyB = 1.21f * up * (float)Math.Exp(-0.225f * air);
                 float rays = up * (0.15f + 0.35f * (1f - Grain.Smooth(0.03f, 0.30f, h)));     // (strongest with the sun low)
-                if (arch) rays *= 0.65f;                     // (fainter where the sun is in the picture all day: they are a veil over it, too)
+                if (Course != Overhead) rays *= 0.65f;       // (fainter where the sun is in the picture, all day or as it comes up: they are a veil over it, too)
                 ShaftR = rays * glareR; ShaftG = rays * glareG; ShaftB = rays * glareB;
             }
             else
@@ -227,10 +247,10 @@ namespace Mundaiis
         const double CloudsRepeat = CloudsAcross * CloudSize;
 
         /// The light right now, by the computer's clock.
-        public static Daylight Now(int sunrise, float tilt)
+        public static Daylight Now(int sunrise, float tilt, int course)
         {
             DateTime now = DateTime.Now;
-            return new Daylight(now.TimeOfDay.TotalHours, (now - new DateTime(2026, 1, 1)).TotalHours * CloudPace, sunrise, tilt);
+            return new Daylight(now.TimeOfDay.TotalHours, (now - new DateTime(2026, 1, 1)).TotalHours * CloudPace, sunrise, tilt, course);
         }
 
         /// How far round its circle the sun is, `turn` of the day after it came up (or the moon, given half

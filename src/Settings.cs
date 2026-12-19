@@ -20,6 +20,7 @@ namespace Mundaiis
         public bool Wallpaper = false;       // the living wallpaper: the desktop's background is a blocky land that follows the clock...
         public string Scene = "";            // ...and which land: "" the meadow Mundaiis draws itself, or the name of another (see Scenes)
         public bool MovingClouds = true;     // ...and whether its clouds drift across the sky as one looks (see LiveSky)
+        public int SunPath = 0;              // ...and which way its sun and moon go: 0 in an arch across the picture, 1 overhead from east to west, 2 up straight ahead and overhead (see Daylight)
         public bool Paused = false;
         public bool Welcomed = false;
         public string Language = "";         // the menu's language: "en" English, "es" Spanish, "" the one Windows is in (Spanish, or else English)
@@ -59,6 +60,7 @@ namespace Mundaiis
                         case "Wallpaper": s.Wallpaper = val == "1"; break;
                         case "Scene": s.Scene = val; break;
                         case "MovingClouds": s.MovingClouds = val == "1"; break;
+                        case "SunPath": s.SunPath = ParseInt(val, 0, 0, 2); break;
                         case "Paused": s.Paused = val == "1"; break;
                         case "Welcomed": s.Welcomed = val == "1"; break;
                         case "Language": s.Language = val == "en" || val == "es" ? val : ""; break;
@@ -90,6 +92,7 @@ namespace Mundaiis
                     "Wallpaper=" + Flag(Wallpaper),
                     "Scene=" + Scene,
                     "MovingClouds=" + Flag(MovingClouds),
+                    "SunPath=" + SunPath,
                     "Paused=" + Flag(Paused),
                     "Welcomed=" + Flag(Welcomed),
                     "Language=" + Language,

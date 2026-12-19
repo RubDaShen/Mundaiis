@@ -36,6 +36,9 @@ namespace Mundaiis
         Blockland given;                                // the land to show, if it was handed over ready...
         readonly string scene = Scenes.Meadow;          // ...or else which of the scenes: the painting thread opens it
         LandPainter painter;
+        /// Which course the sun and the moon take (see Daylight). It can be changed while the window is
+        /// open: the pictures follow.
+        public volatile int Course = Daylight.Across;
         Size wanted;                                    // the size the picture's part of the window should be
         volatile bool closing;
         IntPtr window;                                  // this window's handle, for the painting thread to ask about
@@ -127,6 +130,7 @@ namespace Mundaiis
                 var took = new Stopwatch();
                 double painted = double.NaN;            // the moment on the clock the last picture was painted for
                 bool paintedStill = false;              // ...and whether it was one in full, for a stopped clock
+                int paintedCourse = -1;                 // ...and the course the sun and moon were on in it
                 clock.Start();
                 while (!closing)
                 {
@@ -136,10 +140,11 @@ namespace Mundaiis
                     bool still = !clock.IsRunning;
                     double hours = clock.Elapsed.TotalSeconds * HoursASecond + shift, hour = ((StartHour + hours) % 24.0 + 24.0) % 24.0;
                     bool front = Native.GetForegroundWindow() == window, away = Native.IsIconic(window);
-                    if ((hours != painted || still != paintedStill) && !away)       // (not again for the same moment: the clock may be stopped)
+                    int course = Course;
+                    if ((hours != painted || still != paintedStill || course != paintedCourse) && !away)       // (not again for the same moment: the clock may be stopped)
                     {
-                        painted = hours; paintedStill = still;
-                        Daylight light = new Daylight(hour, hours * Daylight.CloudPace, painter.Sunrise, painter.Tilt);
+                        painted = hours; paintedStill = still; paintedCourse = course;
+                        Daylight light = new Daylight(hour, hours * Daylight.CloudPace, painter.Sunrise, painter.Tilt, course);
                         if (still)
                         {
                             // The clock is stopped: there is time for the picture in full, as large as the

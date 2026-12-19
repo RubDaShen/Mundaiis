@@ -50,6 +50,8 @@ namespace Mundaiis
             bool wallpaper = cmd == "--wallpaper" || cmd == "/wallpaper", day = cmd == "--day" || cmd == "/day";
             // (...and: show this scene, by its name, or the meadow if none is named)
             bool scene = cmd == "--scene" || cmd == "/scene";
+            // (...and: send its sun and moon this way: 0, 1 or 2, see Daylight's courses)
+            bool path = (cmd == "--sun-path" || cmd == "/sun-path") && args.Length > 1;
             bool first;
             using (var mutex = new Mutex(true, @"Local\Mundaiis.Instance", out first))
             {
@@ -60,11 +62,22 @@ namespace Mundaiis
                     asked.Scene = args.Length > 1 ? args[1].Trim() : Scenes.Meadow;
                     asked.Save();
                 }
+                if (path)
+                {
+                    // (the same way)
+                    int course;
+                    if (int.TryParse(args[1].Trim(), out course) && course >= Daylight.Across && course <= Daylight.Ahead)
+                    {
+                        Settings asked = Settings.Load();
+                        asked.SunPath = course;
+                        asked.Save();
+                    }
+                }
                 if (!first)
                 {
                     // talk to the copy that is already running
                     Signal(stop ? ExitEventName : (shovel ? ShovelEventName : (wallpaper ? WallpaperEventName
-                        : (day ? DayEventName : (scene ? SceneEventName : WakeEventName)))));
+                        : (day ? DayEventName : (scene || path ? SceneEventName : WakeEventName)))));
                 }
                 if (stop) StopOthers();
                 if (!first || stop) return 0;
@@ -110,7 +123,7 @@ namespace Mundaiis
             EventWaitHandle close = null;
             try { close = new EventWaitHandle(false, EventResetMode.ManualReset, PreviewsEventName); }
             catch (Exception) { }
-            using (var window = new DayPreview(land, Path.GetFileNameWithoutExtension(path)))
+            using (var window = new DayPreview(land, Path.GetFileNameWithoutExtension(path)) { Course = Settings.Load().SunPath })
             using (var look = new System.Windows.Forms.Timer())
             {
                 look.Interval = 200;
@@ -236,7 +249,8 @@ namespace Mundaiis
         ToolStripMenuItem pauseItem, windowsItem, taskbarItem, treeItem, windowTreesItem, lightsItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
         ToolStripMenuItem densityMenu, windMenu, treeMenu, shovelNowItem, shakeItem, languageMenu, englishItem, spanishItem, exitItem;
         ToolStripMenuItem[] densityItems, windItems;
-        ToolStripMenuItem wallpaperMenu, wallpaperItem, movingItem, previewItem, meadowItem;
+        ToolStripMenuItem wallpaperMenu, wallpaperItem, movingItem, previewItem, meadowItem, pathMenu;
+        ToolStripMenuItem[] pathItems;                                                  // the courses there are for the sun and moon (see Daylight), in their order
         ToolStripSeparator sceneLine;
         readonly List<ToolStripMenuItem> sceneItems = new List<ToolStripMenuItem>();    // the lands there are to pick besides the meadow
         readonly List<ToolStripMenuItem> oldSceneItems = new List<ToolStripMenuItem>(); // ones taken off the menu, to be cleared away
@@ -509,6 +523,16 @@ namespace Mundaiis
             wallpaperMenu.DropDownItems.Add(wallpaperItem);
             wallpaperMenu.DropDownItems.Add(movingItem);
             wallpaperMenu.DropDownItems.Add(previewItem);
+            // which way its sun and moon go
+            pathMenu = new ToolStripMenuItem();
+            pathItems = new ToolStripMenuItem[3];
+            for (int i = 0; i < pathItems.Length; i++)
+            {
+                int course = i;
+                pathItems[i] = new ToolStripMenuItem("", null, (s, e) => SetSunPath(course));
+                pathMenu.DropDownItems.Add(pathItems[i]);
+            }
+            wallpaperMenu.DropDownItems.Add(pathMenu);
             // which scene it shows: the meadow, then the lands there are besides it (put there by ListScenes)
             sceneLine = new ToolStripSeparator();
             meadowItem = new ToolStripMenuItem("", null, (s, e) => SetScene(Scenes.Meadow));
@@ -584,6 +608,11 @@ namespace Mundaiis
             movingItem.Checked = settings.MovingClouds;
             movingItem.Enabled = settings.Wallpaper;
             previewItem.Text = Words.Of("Watch a whole day in one minute", "Ver un día entero en un minuto");
+            pathMenu.Text = Words.Of("Path of the sun and moon", "Recorrido del sol y la luna");
+            pathItems[Daylight.Across].Text = Words.Of("In an arch across the picture", "En arco, cruzando la imagen");
+            pathItems[Daylight.Overhead].Text = Words.Of("Overhead, from east to west", "Por lo alto, de este a oeste");
+            pathItems[Daylight.Ahead].Text = Words.Of("Up the middle, from straight ahead", "Por el centro, saliendo de frente");
+            for (int i = 0; i < pathItems.Length; i++) pathItems[i].Checked = settings.SunPath == i;
             ListScenes();
             meadowItem.Text = Words.Of("Meadow", "Pradera");
             meadowItem.Checked = settings.Scene == Scenes.Meadow;
@@ -697,6 +726,7 @@ namespace Mundaiis
             try
             {
                 wallpaper.Scene = settings.Scene;
+                wallpaper.SunPath = settings.SunPath;
                 TendSky(settings.Wallpaper && settings.MovingClouds);
                 if (settings.Wallpaper && wallpaper.TurnOn(false) != LiveWallpaper.Started)
                 {
@@ -807,7 +837,7 @@ namespace Mundaiis
             {
                 System.Drawing.Point place = preview.Location;
                 preview.Close();
-                preview = new DayPreview(settings.Scene);
+                preview = new DayPreview(settings.Scene) { Course = settings.SunPath };
                 preview.StartPosition = FormStartPosition.Manual;
                 preview.Location = place;
                 preview.Show();
@@ -815,13 +845,28 @@ namespace Mundaiis
             Changed();
         }
 
-        /// Another Mundaiis was started to say which scene to show (Mundaiis.exe --scene name). It left the
-        /// name in the settings' file.
+        /// A course for the sun and the moon is picked (see Daylight): the living wallpaper shows it from
+        /// now on (the desktop is painted afresh right away, if it is on), and so does the window with the
+        /// whole day in a minute, if that is open.
+        void SetSunPath(int course)
+        {
+            settings.SunPath = course;
+            wallpaper.SunPath = course;
+            wallpaper.Nudge(true);
+            if (preview != null && !preview.IsDisposed) preview.Course = course;
+            Changed();
+        }
+
+        /// Another Mundaiis was started to say which scene to show (Mundaiis.exe --scene name), or which way
+        /// the sun and moon are to go (Mundaiis.exe --sun-path number). It left that in the settings' file.
         void SceneAsked()
         {
-            string asked = Settings.Load().Scene;
-            if (Scenes.Find(asked) != null) SetScene(asked);
-            else settings.Save();               // (there is no such scene: the file says again what is so)
+            Settings said = Settings.Load();
+            bool turned = said.SunPath != settings.SunPath;
+            if (turned) SetSunPath(said.SunPath);
+            string asked = said.Scene;
+            if (Scenes.Find(asked) == null) settings.Save();        // (there is no such scene: the file says again what is so)
+            else if (!turned || !string.Equals(asked, settings.Scene, StringComparison.OrdinalIgnoreCase)) SetScene(asked);
         }
 
         /// Each frame: tells the living wallpaper whether the desktop can be seen at all, and sees to what
@@ -900,7 +945,7 @@ namespace Mundaiis
         void ShowPreview()
         {
             if (preview != null && !preview.IsDisposed) { preview.Activate(); return; }
-            preview = new DayPreview(settings.Scene);
+            preview = new DayPreview(settings.Scene) { Course = settings.SunPath };
             preview.Show();
         }
 
