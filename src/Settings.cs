@@ -17,6 +17,9 @@ namespace Mundaiis
         public bool Snowballs = true;        // moving the mouse pointer through a pile rolls up a snowball
         public bool HideInFullscreen = true;
         public bool HideFromCapture = false;
+        public bool Wallpaper = false;       // the living wallpaper: the desktop's background is a blocky land that follows the clock...
+        public string Scene = "";            // ...and which land: "" the meadow Mundaiis draws itself, or the name of another (see Scenes)
+        public bool MovingClouds = true;     // ...and whether its clouds drift across the sky as one looks (see LiveSky)
         public bool Paused = false;
         public bool Welcomed = false;
         public string Language = "";         // the menu's language: "en" English, "es" Spanish, "" the one Windows is in (Spanish, or else English)
@@ -53,6 +56,9 @@ namespace Mundaiis
                         case "Snowballs": s.Snowballs = val == "1"; break;
                         case "HideInFullscreen": s.HideInFullscreen = val == "1"; break;
                         case "HideFromCapture": s.HideFromCapture = val == "1"; break;
+                        case "Wallpaper": s.Wallpaper = val == "1"; break;
+                        case "Scene": s.Scene = val; break;
+                        case "MovingClouds": s.MovingClouds = val == "1"; break;
                         case "Paused": s.Paused = val == "1"; break;
                         case "Welcomed": s.Welcomed = val == "1"; break;
                         case "Language": s.Language = val == "en" || val == "es" ? val : ""; break;
@@ -81,6 +87,9 @@ namespace Mundaiis
                     "Snowballs=" + Flag(Snowballs),
                     "HideInFullscreen=" + Flag(HideInFullscreen),
                     "HideFromCapture=" + Flag(HideFromCapture),
+                    "Wallpaper=" + Flag(Wallpaper),
+                    "Scene=" + Scene,
+                    "MovingClouds=" + Flag(MovingClouds),
                     "Paused=" + Flag(Paused),
                     "Welcomed=" + Flag(Welcomed),
                     "Language=" + Language,

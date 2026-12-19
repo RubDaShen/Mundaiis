@@ -122,6 +122,20 @@ namespace Mundaiis
         [PreserveSig] int CopyFromMemory([In] ref D2D_RECT_U dstRect, IntPtr srcData, uint pitch);
     }
 
+    [ComImport, Guid("2cd906a9-12e2-11dc-9fed-001143a055f9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface ID2D1SolidColorBrush
+    {
+        // ID2D1Resource
+        void GetFactory();
+        // ID2D1Brush
+        void SetOpacity();
+        void SetTransform();
+        void GetOpacity();
+        void GetTransform();
+        // ID2D1SolidColorBrush
+        [PreserveSig] void SetColor([In] ref D2D_COLOR_F color);
+    }
+
     [ComImport, Guid("2cd90698-12e2-11dc-9fed-001143a055f9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface ID2D1HwndRenderTarget
     {
@@ -142,7 +156,7 @@ namespace Mundaiis
         void CreateMesh();
         [PreserveSig] void DrawLine(D2D_POINT_2F point0, D2D_POINT_2F point1, IntPtr brush, float strokeWidth, IntPtr strokeStyle);
         void DrawRectangle();
-        void FillRectangle();
+        [PreserveSig] void FillRectangle([In] ref D2D_RECT_F rect, IntPtr brush);
         void DrawRoundedRectangle();
         void FillRoundedRectangle();
         [PreserveSig] void DrawEllipse([In] ref D2D_ELLIPSE ellipse, IntPtr brush, float strokeWidth, IntPtr strokeStyle);

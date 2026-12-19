@@ -151,7 +151,7 @@ namespace Mundaiis
     {
         public const int GWL_STYLE = -16;
         public const int GWL_EXSTYLE = -20;
-        public const uint WS_POPUP = 0x80000000;
+        public const uint WS_POPUP = 0x80000000, WS_CHILD = 0x40000000;
         public const int WS_CAPTION = 0x00C00000;
         public const int WS_EX_TOPMOST = 0x00000008;
         public const int WS_EX_TRANSPARENT = 0x00000020;
@@ -162,6 +162,7 @@ namespace Mundaiis
         public const int SW_HIDE = 0;
         public const int SW_SHOWNOACTIVATE = 4;
         public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_NOOWNERZORDER = 0x0200;
+        public const uint GA_ROOT = 2, GW_HWNDPREV = 3, SMTO_ABORTIFHUNG = 0x0002;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         public const uint WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014, WM_SETTINGCHANGE = 0x001A, WM_MOUSEACTIVATE = 0x0021,
                           WM_DISPLAYCHANGE = 0x007E, WM_NCHITTEST = 0x0084, WM_DPICHANGED = 0x02E0;
@@ -201,6 +202,14 @@ namespace Mundaiis
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int index, int value);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
+        [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint milliseconds, out IntPtr result);
+        [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT point);
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+        [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint which);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint which);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
         [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFOEX info);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE devMode);
@@ -218,6 +227,9 @@ namespace Mundaiis
         [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint period);
         [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint period);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll")] public static extern bool AttachConsole(int processId);      // (-1: the console of whoever started this)
+        [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int which);         // (-11: where what is written goes)
+        [DllImport("kernel32.dll")] public static extern int GetFileType(IntPtr handle);         // (1: a file on disk, 3: a pipe to another program)
         [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO info);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
         [DllImport("user32.dll")] public static extern IntPtr SetCapture(IntPtr hWnd);

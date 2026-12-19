@@ -15,6 +15,10 @@ namespace Mundaiis
         internal const string ExitEventName = @"Local\Mundaiis.Exit";
         internal const string WakeEventName = @"Local\Mundaiis.Wake";
         internal const string ShovelEventName = @"Local\Mundaiis.Shovel";
+        internal const string WallpaperEventName = @"Local\Mundaiis.Wallpaper";
+        internal const string DayEventName = @"Local\Mundaiis.Day";
+        internal const string SceneEventName = @"Local\Mundaiis.Scene";
+        const string PreviewsEventName = @"Local\Mundaiis.Previews";       // set: every window that shows a land's file closes
 
         [STAThread]
         static int Main(string[] args)
@@ -25,18 +29,45 @@ namespace Mundaiis
                 IconArt.WriteIco(args[1]);
                 return 0;
             }
+            if (cmd == "--pack-lands" && args.Length > 2)
+            {
+                // (build.cmd's doing: the lands of a folder go into one file, which it then puts inside Mundaiis.exe)
+                try
+                {
+                    Say(Scenes.Pack(args[1], args[2]));
+                    return 0;
+                }
+                catch (Exception e)
+                {
+                    Say("The lands could not be packed: " + e.Message);
+                    return 1;
+                }
+            }
+            if ((cmd == "--preview" || cmd == "/preview") && args.Length > 1) return Preview(args[1]);
             bool stop = cmd == "--exit" || cmd == "--stop" || cmd == "/exit" || cmd == "/stop";
             bool shovel = cmd == "--shovel" || cmd == "/shovel";
+            // (to the copy that is running: switch the living wallpaper on or off; show a day in a minute)
+            bool wallpaper = cmd == "--wallpaper" || cmd == "/wallpaper", day = cmd == "--day" || cmd == "/day";
+            // (...and: show this scene, by its name, or the meadow if none is named)
+            bool scene = cmd == "--scene" || cmd == "/scene";
             bool first;
             using (var mutex = new Mutex(true, @"Local\Mundaiis.Instance", out first))
             {
+                if (scene)
+                {
+                    // the name goes by way of the settings' file: the copy that is running looks for it there
+                    Settings asked = Settings.Load();
+                    asked.Scene = args.Length > 1 ? args[1].Trim() : Scenes.Meadow;
+                    asked.Save();
+                }
                 if (!first)
                 {
                     // talk to the copy that is already running
-                    Signal(stop ? ExitEventName : (shovel ? ShovelEventName : WakeEventName));
-                    return 0;
+                    Signal(stop ? ExitEventName : (shovel ? ShovelEventName : (wallpaper ? WallpaperEventName
+                        : (day ? DayEventName : (scene ? SceneEventName : WakeEventName)))));
                 }
-                if (stop) return 0;
+                if (stop) StopOthers();
+                if (!first || stop) return 0;
                 Native.EnableDpiAwareness();
                 // anything that goes wrong is noted in the error log, and the snow carries on (no error boxes)
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -51,9 +82,98 @@ namespace Mundaiis
             return 0;
         }
 
+        /// Shows a land read from a layout file (one that tools\import-world made from a world built in
+        /// Minecraft) living through its day, in a window. This is a look at the file and nothing more: it
+        /// runs apart from any Mundaiis that is already running, and leaves that one, the settings and the
+        /// desktop alone.
+        static int Preview(string path)
+        {
+            Native.EnableDpiAwareness();
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => ErrorLog.Write(e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => ErrorLog.Write(e.ExceptionObject as Exception);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Words.Use(Settings.Load().Language);
+            Blockland land;
+            try
+            {
+                using (FileStream file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) land = new Blockland(file);
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(Words.Of("This land could not be opened:", "No se pudo abrir este terreno:") + "\r\n" + path + "\r\n\r\n" + e.Message,
+                    "Mundaiis", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return 1;
+            }
+            // (Mundaiis.exe --exit closes this window as well: see StopOthers)
+            EventWaitHandle close = null;
+            try { close = new EventWaitHandle(false, EventResetMode.ManualReset, PreviewsEventName); }
+            catch (Exception) { }
+            using (var window = new DayPreview(land, Path.GetFileNameWithoutExtension(path)))
+            using (var look = new System.Windows.Forms.Timer())
+            {
+                look.Interval = 200;
+                look.Tick += (s, e) => { if (close != null && close.WaitOne(0)) window.Close(); };
+                look.Start();
+                Application.Run(window);
+            }
+            if (close != null) close.Close();
+            return 0;
+        }
+
         static void Signal(string name)
         {
             try { using (EventWaitHandle e = EventWaitHandle.OpenExisting(name)) e.Set(); }
+            catch (Exception) { }
+        }
+
+        /// Mundaiis.exe --exit: besides the copy that is running (told above), the windows that show a land's
+        /// file close too, and this waits until all of them are gone, for some seconds at most. After it,
+        /// the program's file is free to be replaced, which is what build.cmd asks it for.
+        static void StopOthers()
+        {
+            try
+            {
+                using (var close = new EventWaitHandle(false, EventResetMode.ManualReset, PreviewsEventName))
+                {
+                    close.Set();
+                    try
+                    {
+                        int me, session;
+                        string name;                    // (this program's, whatever its file has been renamed to)
+                        using (Process self = Process.GetCurrentProcess()) { me = self.Id; session = self.SessionId; name = self.ProcessName; }
+                        for (int waited = 0; waited < 10000; waited += 100)
+                        {
+                            bool others = false;
+                            foreach (Process each in Process.GetProcessesByName(name))
+                            {
+                                try { if (each.Id != me && each.SessionId == session && !each.HasExited) others = true; }
+                                catch (Exception) { }
+                                each.Dispose();
+                            }
+                            if (!others && waited >= 300) break;    // (a window that was only just opening has had time to see it too)
+                            Thread.Sleep(100);
+                        }
+                    }
+                    finally { close.Reset(); }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// Says something to whoever ran Mundaiis from a command prompt, as build.cmd does. (A program with
+        /// windows has no prompt of its own to write in: it borrows the one it was started from.)
+        static void Say(string words)
+        {
+            try
+            {
+                // (unless what it writes is being sent to a file or to another program already)
+                IntPtr goes = Native.GetStdHandle(-11);
+                int to = goes == IntPtr.Zero || goes == (IntPtr)(-1) ? 0 : Native.GetFileType(goes);
+                if (to != 1 && to != 3) Native.AttachConsole(-1);
+                Console.WriteLine(words.TrimEnd());
+            }
             catch (Exception) { }
         }
     }
@@ -108,11 +228,23 @@ namespace Mundaiis
         readonly EventWaitHandle exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEventName);
         readonly EventWaitHandle wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.WakeEventName);
         readonly EventWaitHandle shovelEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShovelEventName);
+        readonly EventWaitHandle wallpaperEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.WallpaperEventName);
+        readonly EventWaitHandle dayEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.DayEventName);
+        readonly EventWaitHandle sceneEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.SceneEventName);
         NotifyIcon tray;
         ContextMenuStrip menu;
         ToolStripMenuItem pauseItem, windowsItem, taskbarItem, treeItem, windowTreesItem, lightsItem, snowballsItem, shovelerItem, fullscreenItem, captureItem, startupItem;
         ToolStripMenuItem densityMenu, windMenu, treeMenu, shovelNowItem, shakeItem, languageMenu, englishItem, spanishItem, exitItem;
         ToolStripMenuItem[] densityItems, windItems;
+        ToolStripMenuItem wallpaperMenu, wallpaperItem, movingItem, previewItem, meadowItem;
+        ToolStripSeparator sceneLine;
+        readonly List<ToolStripMenuItem> sceneItems = new List<ToolStripMenuItem>();    // the lands there are to pick besides the meadow
+        readonly List<ToolStripMenuItem> oldSceneItems = new List<ToolStripMenuItem>(); // ones taken off the menu, to be cleared away
+        readonly LiveWallpaper wallpaper = new LiveWallpaper();
+        LiveSky sky;                          // the windows that show its clouds moving, while it is on and they are to
+        double skyRetry;                      // (after those went wrong: when to try them again)
+        DayPreview preview;
+        double mendDue = -1, wallpaperCheck;  // when to tidy up after the living wallpaper went off; when to next see that it is running if it should be
         volatile bool rebuild = true;
         volatile bool locked;
         bool exiting;
@@ -133,7 +265,9 @@ namespace Mundaiis
             Overlay.LetGo = () => world.LetGo();
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.SessionEnding += OnSessionEnding;
             BuildTray();
+            StartWallpaper();
         }
 
         public void Run()
@@ -187,9 +321,24 @@ namespace Mundaiis
             lastTick = now;
             if (exitEvent.WaitOne(0)) { Exit(); return; }
             if (wakeEvent.WaitOne(0)) Wake();
+            if (wallpaperEvent.WaitOne(0)) ToggleWallpaper();
+            if (dayEvent.WaitOne(0)) ShowPreview();
+            if (sceneEvent.WaitOne(0)) SceneAsked();
+            TendWallpaper(now);
             if (locked) { nextDue = now + 0.25; return; }      // nobody can see it: rest
             if (rebuild) Rebuild();
             if (shovelEvent.WaitOne(0)) world.CallShoveler();
+            if (sky != null)
+            {
+                // (whatever goes wrong with the clouds stays with them: the snow carries on)
+                try { sky.Tick(now, world.Displays); }
+                catch (Exception e)
+                {
+                    ErrorLog.Write(e);
+                    TendSky(false);
+                    skyRetry = now + 60.0;
+                }
+            }
 
             world.Step(dt);
             // the snow takes the mouse only where the pointer is over a pine tree it can pick up
@@ -227,6 +376,7 @@ namespace Mundaiis
             {
                 nextDue = now + (world.Animating || world.NearTree ? frameInterval : 0.05);   // nothing moving: check 20x a second (more often near a tree, to see the pointer reach it)
             }
+            if (sky != null && sky.NextDue < nextDue) nextDue = sky.NextDue;                   // (the clouds' next frame)
         }
 
         void Rebuild()
@@ -352,6 +502,20 @@ namespace Mundaiis
             menu.Items.Add(shovelerItem);
             menu.Items.Add(shovelNowItem);
             menu.Items.Add(new ToolStripSeparator());
+            wallpaperMenu = new ToolStripMenuItem();
+            wallpaperItem = new ToolStripMenuItem("", null, (s, e) => ToggleWallpaper());
+            movingItem = new ToolStripMenuItem("", null, (s, e) => ToggleMoving());
+            previewItem = new ToolStripMenuItem("", null, (s, e) => ShowPreview());
+            wallpaperMenu.DropDownItems.Add(wallpaperItem);
+            wallpaperMenu.DropDownItems.Add(movingItem);
+            wallpaperMenu.DropDownItems.Add(previewItem);
+            // which scene it shows: the meadow, then the lands there are besides it (put there by ListScenes)
+            sceneLine = new ToolStripSeparator();
+            meadowItem = new ToolStripMenuItem("", null, (s, e) => SetScene(Scenes.Meadow));
+            wallpaperMenu.DropDownItems.Add(sceneLine);
+            wallpaperMenu.DropDownItems.Add(meadowItem);
+            menu.Items.Add(wallpaperMenu);
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(fullscreenItem);
             menu.Items.Add(captureItem);
             menu.Items.Add(shakeItem);
@@ -413,6 +577,19 @@ namespace Mundaiis
             fullscreenItem.Text = Words.Of("Hide during full-screen apps", "Ocultar con apps en pantalla completa");
             captureItem.Text = Words.Of("Hide from screenshots && screen sharing", "Ocultar en capturas y al compartir pantalla");
             shakeItem.Text = Words.Of("Shake all the snow off", "Sacudir toda la nieve");
+            wallpaperMenu.Text = Words.Of("Living wallpaper", "Fondo de pantalla vivo");
+            wallpaperItem.Text = Words.Of("Show it on the desktop", "Mostrarlo en el escritorio");
+            wallpaperItem.Checked = settings.Wallpaper;
+            movingItem.Text = Words.Of("Clouds that move", "Nubes que se mueven");
+            movingItem.Checked = settings.MovingClouds;
+            movingItem.Enabled = settings.Wallpaper;
+            previewItem.Text = Words.Of("Watch a whole day in one minute", "Ver un día entero en un minuto");
+            ListScenes();
+            meadowItem.Text = Words.Of("Meadow", "Pradera");
+            meadowItem.Checked = settings.Scene == Scenes.Meadow;
+            foreach (ToolStripMenuItem item in sceneItems)
+                item.Checked = string.Equals((string)item.Tag, settings.Scene, StringComparison.OrdinalIgnoreCase);
+            sceneLine.Visible = meadowItem.Visible = sceneItems.Count > 0;      // (nothing to choose between with the meadow alone)
             languageMenu.Text = Words.Of("Language (Idioma)", "Idioma (Language)");
             englishItem.Checked = !Words.Spanish;
             spanishItem.Checked = Words.Spanish;
@@ -431,6 +608,50 @@ namespace Mundaiis
             captureItem.Checked = settings.HideFromCapture;
             startupItem.Checked = Settings.StartWithWindows;
             tray.Text = settings.Paused ? Words.Of("Mundaiis (paused)", "Mundaiis (en pausa)") : "Mundaiis";
+        }
+
+        /// The lands there are to pick as the living wallpaper's scene, besides the meadow, each an item of
+        /// the menu (see Scenes). They are looked up every time the menu opens: one may have been imported,
+        /// or taken away, since.
+        void ListScenes()
+        {
+            List<string> names = Scenes.Names();
+            Predicate<string> chosen = n => string.Equals(n, settings.Scene, StringComparison.OrdinalIgnoreCase);
+            if (settings.Scene != Scenes.Meadow && !names.Exists(chosen))
+            {
+                // The scene chosen is not there. (A land that is being imported again is gone for an instant
+                // while its file is replaced: so, a second look a moment later.)
+                Thread.Sleep(80);
+                names = Scenes.Names();
+                if (!names.Exists(chosen))
+                {
+                    // it is gone: back to the meadow
+                    settings.Scene = Scenes.Meadow;
+                    settings.Save();
+                    wallpaper.Scene = Scenes.Meadow;
+                    wallpaper.Nudge(true);
+                }
+            }
+            bool same = names.Count == sceneItems.Count;
+            for (int i = 0; same && i < names.Count; i++) same = (string)sceneItems[i].Tag == names[i];
+            if (same) return;
+            // (an item that is taken off may be the very one whose click led here: it is cleared away the next time)
+            foreach (ToolStripMenuItem old in oldSceneItems) old.Dispose();
+            oldSceneItems.Clear();
+            foreach (ToolStripMenuItem old in sceneItems)
+            {
+                wallpaperMenu.DropDownItems.Remove(old);
+                oldSceneItems.Add(old);
+            }
+            sceneItems.Clear();
+            foreach (string each in names)
+            {
+                string name = each;
+                var item = new ToolStripMenuItem(name.Replace("&", "&&"), null, (s, e) => SetScene(name));
+                item.Tag = name;
+                sceneItems.Add(item);
+                wallpaperMenu.DropDownItems.Add(item);
+            }
         }
 
         /// The menu's language is chosen ("en" English, "es" Spanish): it shows in it from now on.
@@ -467,7 +688,240 @@ namespace Mundaiis
                                                            "Ya está en marcha. El copo de nieve está junto al reloj."), ToolTipIcon.None);
         }
 
-        void OnDisplaySettingsChanged(object sender, EventArgs e) { rebuild = true; }
+        // ------------------------------------------------------------------ the living wallpaper
+
+        /// Mundaiis starts: the living wallpaper carries on if it was on. If it wasn't, anything a run that
+        /// ended badly left behind is cleared up (the person's own background goes back).
+        void StartWallpaper()
+        {
+            try
+            {
+                wallpaper.Scene = settings.Scene;
+                TendSky(settings.Wallpaper && settings.MovingClouds);
+                if (settings.Wallpaper && wallpaper.TurnOn(false) != LiveWallpaper.Started)
+                {
+                    settings.Wallpaper = false;
+                    settings.Save();
+                }
+                TendSky(settings.Wallpaper && settings.MovingClouds);
+                if (!settings.Wallpaper)
+                {
+                    LiveWallpaper.PutBack(false);
+                    LiveWallpaper.MendRecent(true);
+                }
+            }
+            catch (Exception e) { ErrorLog.Write(e); }
+        }
+
+        /// The menu's switch: the living wallpaper goes on, or goes off and the person's own background back.
+        void ToggleWallpaper()
+        {
+            try
+            {
+                if (settings.Wallpaper)
+                {
+                    settings.Wallpaper = false;
+                    TendSky(false);
+                    wallpaper.TurnOff(true);
+                    mendDue = clock.Elapsed.TotalSeconds + 10.0;
+                }
+                else
+                {
+                    TendSky(settings.MovingClouds);
+                    int answer = wallpaper.TurnOn(true);
+                    settings.Wallpaper = answer == LiveWallpaper.Started;
+                    TendSky(settings.Wallpaper && settings.MovingClouds);
+                    if (answer == LiveWallpaper.CannotStart)
+                        tray.ShowBalloonTip(9000, "Mundaiis", Words.Of(
+                            "Your background is a slideshow or Windows Spotlight, which the living wallpaper couldn't put back afterwards. " +
+                            "Choose a picture or a colour as your background in Windows' settings first.",
+                            "Tu fondo es una presentación o Contenido destacado de Windows, y el fondo de pantalla vivo no podría devolverlo " +
+                            "después. Primero elige una imagen o un color como fondo en la configuración de Windows."), ToolTipIcon.None);
+                }
+            }
+            catch (Exception e)
+            {
+                ErrorLog.Write(e);
+                settings.Wallpaper = wallpaper.On;
+                TendSky(settings.Wallpaper && settings.MovingClouds);
+            }
+            Changed();
+        }
+
+        /// The menu's other switch: whether the living wallpaper's clouds drift across the sky as one looks.
+        void ToggleMoving()
+        {
+            settings.MovingClouds = !settings.MovingClouds;
+            skyRetry = 0;
+            try
+            {
+                TendSky(settings.Wallpaper && settings.MovingClouds && wallpaper.On);
+                wallpaper.Nudge(true);
+            }
+            catch (Exception e) { ErrorLog.Write(e); }
+            Changed();
+        }
+
+        /// Puts up the windows that show the clouds moving, or takes them away (see LiveSky). They are up
+        /// just while the living wallpaper is on and its clouds are to move; without them the wallpaper's
+        /// painter goes back to whole pictures by itself.
+        void TendSky(bool wanted)
+        {
+            if (wanted && sky == null && !exiting)
+            {
+                try
+                {
+                    sky = new LiveSky(factory, wallpaper);
+                    wallpaper.Sky = sky;
+                }
+                catch (Exception e)
+                {
+                    ErrorLog.Write(e);
+                    sky = null;
+                }
+            }
+            else if (!wanted && sky != null)
+            {
+                LiveSky was = sky;
+                sky = null;
+                wallpaper.Sky = null;
+                try { was.Dispose(); }
+                catch (Exception e) { ErrorLog.Write(e); }
+            }
+        }
+
+        /// A scene is picked: the living wallpaper shows it from now on (the desktop is painted afresh right
+        /// away, if it is on), and so does the window with the whole day in a minute, if that is open.
+        void SetScene(string name)
+        {
+            string scene = Scenes.Find(name);
+            if (scene == null)
+            {
+                RefreshMenu();                  // (it was taken away since the menu listed it)
+                return;
+            }
+            settings.Scene = scene;
+            wallpaper.Scene = scene;
+            wallpaper.Nudge(true);
+            if (preview != null && !preview.IsDisposed)
+            {
+                System.Drawing.Point place = preview.Location;
+                preview.Close();
+                preview = new DayPreview(settings.Scene);
+                preview.StartPosition = FormStartPosition.Manual;
+                preview.Location = place;
+                preview.Show();
+            }
+            Changed();
+        }
+
+        /// Another Mundaiis was started to say which scene to show (Mundaiis.exe --scene name). It left the
+        /// name in the settings' file.
+        void SceneAsked()
+        {
+            string asked = Settings.Load().Scene;
+            if (Scenes.Find(asked) != null) SetScene(asked);
+            else settings.Save();               // (there is no such scene: the file says again what is so)
+        }
+
+        /// Each frame: tells the living wallpaper whether the desktop can be seen at all, and sees to what
+        /// it leaves for the app to do.
+        void TendWallpaper(double now)
+        {
+            bool hidden = locked;
+            if (!hidden)
+            {
+                // A full-screen app is up: the land rests only if the desktop shows on no other screen.
+                // (The windows that show the clouds moving know whether it does; without them, it is
+                // taken to show on every screen that has no full-screen app on it.)
+                bool full = false, bare = false;
+                foreach (Display d in world.Displays) { if (d.Fullscreen) full = true; else bare = true; }
+                if (full) hidden = sky != null && sky.Ready ? !sky.Showing : !bare;
+            }
+            bool rested = wallpaper.Resting;
+            wallpaper.Resting = hidden;
+            wallpaper.Away = locked;
+            if (rested && !hidden) wallpaper.Nudge(false);      // (what is overdue is painted at once, not whenever the thread next looks)
+
+            if (wallpaper.GaveWay)
+            {
+                // the person chose another background in Windows' settings: theirs stands
+                TendSky(false);
+                wallpaper.TurnOff(false);
+                settings.Wallpaper = false;
+                mendDue = now + 10.0;
+                Changed();
+                tray.ShowBalloonTip(7000, "Mundaiis", Words.Of("You chose another background, so the living wallpaper has switched itself off.",
+                    "Elegiste otro fondo, así que el fondo de pantalla vivo se apagó solo."), ToolTipIcon.None);
+            }
+            string failed = wallpaper.Failed;
+            if (failed != null)
+            {
+                // the scene chosen could not be opened (its file is damaged, or gone): back to the meadow
+                wallpaper.Failed = null;
+                if (string.Equals(failed, settings.Scene, StringComparison.OrdinalIgnoreCase))
+                {
+                    settings.Scene = Scenes.Meadow;
+                    wallpaper.Scene = Scenes.Meadow;
+                    Changed();
+                    tray.ShowBalloonTip(7000, "Mundaiis", Words.Of(
+                        "The scene \"" + failed + "\" could not be opened, so the living wallpaper is showing the meadow again.",
+                        "No se pudo abrir la escena \u00AB" + failed + "\u00BB, así que el fondo de pantalla vivo vuelve a mostrar la pradera."), ToolTipIcon.None);
+                }
+            }
+            if (mendDue >= 0 && now >= mendDue)
+            {
+                mendDue = -1;
+                if (!wallpaper.On) LiveWallpaper.MendRecent(true);
+            }
+            if (now >= wallpaperCheck)
+            {
+                // (it should be on but isn't: Windows began to shut down, it stepped aside, and the shutdown was called off)
+                wallpaperCheck = now + 30.0;
+                if (settings.Wallpaper && !wallpaper.On && !exiting)
+                {
+                    TendSky(settings.MovingClouds);
+                    if (wallpaper.TurnOn(true) != LiveWallpaper.Started)
+                    {
+                        settings.Wallpaper = false;
+                        Changed();
+                    }
+                    TendSky(settings.Wallpaper && settings.MovingClouds);
+                }
+                else if (settings.Wallpaper && settings.MovingClouds && wallpaper.On && sky == null && now >= skyRetry)
+                {
+                    // (the windows for the moving clouds went wrong a while ago: another go)
+                    TendSky(true);
+                    wallpaper.Nudge(false);
+                }
+            }
+        }
+
+        void ShowPreview()
+        {
+            if (preview != null && !preview.IsDisposed) { preview.Activate(); return; }
+            preview = new DayPreview(settings.Scene);
+            preview.Show();
+        }
+
+        /// Windows is shutting down or signing out. If Mundaiis isn't set to start with Windows, nothing would
+        /// keep the living wallpaper up to date the next time, so the person's own background goes back now.
+        /// (If it is set to, the picture stays, and Mundaiis carries on from it when it starts again.)
+        void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            try
+            {
+                if (wallpaper.On && !Settings.StartWithWindows)
+                {
+                    TendSky(false);
+                    wallpaper.TurnOff(true);
+                    wallpaperCheck = clock.Elapsed.TotalSeconds + 30.0;
+                }
+            }
+            catch (Exception x) { ErrorLog.Write(x); }
+        }
+
+        void OnDisplaySettingsChanged(object sender, EventArgs e) { rebuild = true; wallpaper.Nudge(true); }
 
         void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
         {
@@ -483,6 +937,9 @@ namespace Mundaiis
                 case SessionSwitchReason.RemoteConnect:
                     locked = false;
                     foreach (Overlay o in overlays) o.NeedsFrame = true;
+                    wallpaper.Resting = false;
+                    wallpaper.Away = false;
+                    wallpaper.Nudge(false);
                     break;
             }
         }
@@ -499,6 +956,10 @@ namespace Mundaiis
         {
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.SessionEnding -= OnSessionEnding;
+            if (preview != null && !preview.IsDisposed) preview.Close();
+            TendSky(false);
+            wallpaper.Dispose();                // (the person's own background goes back; it stays switched on for the next time)
             foreach (Overlay o in overlays) o.Dispose();
             overlays.Clear();
             D2D.Release(factory);
@@ -507,6 +968,9 @@ namespace Mundaiis
             exitEvent.Close();
             wakeEvent.Close();
             shovelEvent.Close();
+            wallpaperEvent.Close();
+            dayEvent.Close();
+            sceneEvent.Close();
         }
     }
 }
